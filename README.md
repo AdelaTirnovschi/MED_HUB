@@ -1,70 +1,143 @@
-# MedHub - Sistem de Management Medical și Detectare a Interacțiunilor Medicamentoase
 
-Acest proiect reprezintă lucrarea mea de licență (Anul 3, Informatică) și este o platformă HealthTech completă, dezvoltată în ecosistemul .NET, destinată medicilor pentru gestionarea sigură și eficientă a pacienților.
+# MedHub – Sistem de integrare și prelucrare a datelor farmacologice
 
-Platforma rezolvă problema fragmentării datelor medicale și previne erorile de medicație prin analizarea în timp real a schemelor de tratament, avertizând medicul în cazul unor potențiale interacțiuni periculoase între medicamente.
+## Descrierea proiectului
 
-##  Funcționalități Principale
+Proiectul constă în dezvoltarea unui modul în Python pentru integrarea datelor farmacologice provenite din trei surse oficiale, în vederea construirii unei baze de date unitare cu medicamente, substanțe active și interacțiuni medicamentoase.
 
-1.  **Sistem Inteligent de Avertizare (DDI - Drug-Drug Interactions)**
-    *   Verifică în timp real medicamentul nou prescris cu istoricul activ al pacientului (inclusiv medicamente prescrise de alți medici).
-    *   Sistem de alerte vizuale (Galben = Moderat, Roșu = Contraindicat) cu detalii specifice despre riscuri.
+Sistemul va implementa un pipeline ETL (Extract, Transform, Load) pentru extragerea, normalizarea, corelarea deterministă, traducerea, validarea și persistarea datelor.
 
-2.  **Generare PDF pentru Schema de Tratament**
-    *   Transformă datele într-un orar zilnic clar pentru pacient (Dimineața, Prânz, Seara), eliminând rețetele scrise de mână indescifrabile.
+Modulul va expune un REST API care va permite comunicarea cu aplicația medicală MedHub, dezvoltată în ASP.NET Core, utilizând Vertical Slice Architecture.
 
-3.  **Dosar Electronic Centralizat (EHR)**
-    *   Acces instant la date biometrice, alergii și istoric medical complet.
-    *   Implementarea principiului *Soft Delete* pentru a păstra trasabilitatea exactă a tratamentelor anterioare (inclusiv data și motivul opririi).
+## Faza 1: Proiectarea arhitecturii și extragerea datelor
 
-4.  **Colaborare Interdisciplinară (Smart Alerts)**
-    *   Sistem de notificări interne prin care medicii sunt alertați automat doar atunci când schema de tratament pe care au prescris-o este influențată de prescripția unui alt specialist.
+În această fază se va defini arhitectura modulului Python și se vor implementa mecanismele de extragere a informațiilor din trei surse farmacologice oficiale:
 
-## Stack Tehnologic și Arhitectură
+- **ANMDMR (Excel)** – nomenclatorul medicamentelor autorizate în România, conținând denumiri comerciale, substanțe active, coduri ATC, concentrații și forme farmaceutice.
+- **EMA Substance Management Service (CSV)** – registrul european al substanțelor, conținând identificatori standardizați și denumiri în mai multe limbi.
+- **FEST (XML/ZIP)** – baza de date a Agenției Norvegiene a Medicamentului, conținând substanțe active, produse medicamentoase, peste 11.000 de reguli de interacțiune și descrieri farmacologice.
 
-Aplicația este construită pe o arhitectură robustă, centrată pe securitate, utilizând următoarele tehnologii:
+În cadrul acestei faze, sistemul va realiza:
 
-*   **Backend:** C#, ASP.NET Core 8, Web API
-*   **Bază de date:** Microsoft SQL Server
-*   **ORM:** Entity Framework Core
-*   **Securitate:** 
-    *   `JWT (JSON Web Tokens)` cu Access & Refresh Tokens.
-    *   `AES-256` pentru criptarea datelor sensibile (ex. CNP) la repaus (*Data at Rest*).
-    *   `Argon2` pentru hashing-ul securizat al parolelor.
-    *   Autorizare bazată pe politici (Policy-Based Authorization / ABAC) pentru controlul accesului granular (ex. consimțământ via PIN temporar).
-*   **Integrare Externă:** Apeluri HTTP via `HttpClient` către API-ul NLM (National Library of Medicine) / DrugBank pentru baza globală de cunoștințe farmacologice.
+- Organizarea proiectului într-o arhitectură modulară, cu responsabilități clar separate.
+- Definirea modelelor interne de date și proiectarea schemei relaționale PostgreSQL.
+- Configurarea surselor de date, a conexiunilor și a credențialelor serviciilor externe prin variabile de mediu.
+- Implementarea unui parser dedicat fiecărei surse.
+- Extragerea informațiilor relevante și transformarea acestora în structuri de date interne.
+- Păstrarea identificatorilor originali și a informațiilor privind proveniența și versiunea datelor.
+- Identificarea fișierelor invalide, a înregistrărilor incomplete și a erorilor de parsare.
 
-## Structura Bazei de Date (Cele 3 Domenii Core)
+**Rezultat funcțional:** O aplicație Python modulară și configurabilă, capabilă să proceseze independent cele trei surse și să furnizeze date structurate pentru etapele ulterioare ale pipeline-ului.
 
-Baza de date relațională este împărțită logic pentru a asigura performanța și integritatea datelor:
+## Faza 2: Normalizarea și corelarea deterministă a datelor
 
-1.  **Domeniul Nomenclatorului Local (Dicționar Static, ANMDMR)**
-    *   `MedicamenteComerciale` (Ce se vinde în farmacie, ex. Aspirin Cardio)
-    *   `SubstanteActive` (Substanța chimică de bază, ex. Acid Acetilsalicilic)
-    *   *Tabel de legătură:* Maparea produsului comercial cu substanța activă (Codul internațional ATC).
+Implementarea unui algoritm determinist pentru stabilirea corespondențelor dintre medicamentele autorizate în România și substanțele farmacologice din sursele internaționale.
 
-2.  **Domeniul Operațional (Date Generate)**
-    *   `Medici` și `Pacienti` (Identități protejate criptografic).
-    *   `Tratamente` (Legătura dintre pacient și schema curentă, gestionată cu versionare).
-    *   `Notificari` (Mesageria internă).
+- Normalizarea reprezentării textuale a datelor, fără modificarea semnificației farmacologice.
+- Construirea unor structuri eficiente de căutare pe baza identificatorilor EMA și a denumirilor oficiale ale substanțelor.
+- Corelarea substanțelor din ANMDMR și FEST prin intermediul registrului EMA.
+- Verificarea concordanței codurilor ATC, a compoziției, a formelor farmaceutice și a căilor de administrare.
+- Identificarea și excluderea corespondențelor ambigue, contradictorii sau insuficient documentate.
+- Eliminarea înregistrărilor duplicate, fără pierderea informațiilor despre produsele și formulările distincte.
+- Generarea unui raport statistic privind corespondențele identificate, înregistrările respinse și motivele excluderii acestora.
 
-3.  **Domeniul de Audit și Conformitate**
-    *   `AuditLogs`: Înregistrarea imuabilă a fiecărei accesări a dosarului și deciziilor luate în platformă (cerinta bazata pe HIPAA/GDPR compliance).
+Algoritmul nu va utiliza tehnici de fuzzy matching, asocieri probabilistice sau aproximări ale identității substanțelor. Medicamentele pentru care corespondența nu poate fi confirmată vor fi excluse din catalogul aprobat.
 
-##  Fluxul Tehnic de Validare a Prescripției
+**Rezultat funcțional:** Un catalog medicamentos integrat, construit prin asocieri deterministe și trasabile între cele trei surse, însoțit de un raport privind calitatea și acoperirea datelor.
 
-1.  Medicul caută un produs în `MedicamenteComerciale`.
-2.  Sistemul extrage automat `SubstantaActiva` aferentă.
-3.  Sistemul scanează tabela `Tratamente` pentru a identifica substanțele active curente ale pacientului.
-4.  Backend-ul execută un call API către serviciul extern (NLM) transmițând setul de substanțe implicate.
-5.  Interfața procesează răspunsul (JSON) și afișează blocajul (modal) sau permite salvarea în baza de date.
+## Faza 3: Prelucrarea regulilor de interacțiune medicamentoasă
 
-## Principiile de Securitate Implementate (Medical-Grade)
+Procesarea bazei de cunoștințe FEST și asocierea regulilor de interacțiune cu substanțele și medicamentele identificate în etapa precedentă.
 
-Conformitatea cu reglementările de prelucrare a datelor cu caracter special a fost prioritară:
+- Extragerea regulilor de interacțiune și a grupurilor de substanțe asociate acestora.
+- Rezolvarea referințelor directe către substanțe și interpretarea codurilor ATC ierarhice, conform specificațiilor FEST.
+- Identificarea regulilor relevante pentru catalogul medicamentos integrat.
+- Păstrarea structurii originale a grupurilor de substanțe.
+- Extragerea clasificărilor interacțiunilor, mecanismelor farmacologice, consecințelor clinice, recomandărilor de gestionare, criteriilor situaționale și referințelor bibliografice.
+- Verificarea integrității referințelor dintre substanțe și regulile de interacțiune.
+- Diferențierea situațiilor neevaluate de interacțiunile pentru care sursa precizează că nu sunt necesare măsuri.
 
-*   **Never roll your own crypto:** Folosirea exclusivă a standardelor de industrie aprobate (NIST).
-*   **Data at Rest:** Criptarea asimetrică a coloanelor critice înainte de stocare, prevenind compromiterea datelor în cazul accesului fizic neautorizat la baza de date.
-*   **Data in Transit:** Forțarea conexiunilor HTTPS (TLS 1.3).
-*   **MFA (Multi-Factor Authentication):** Integram un mecanism TOTP (Time-based One-Time Password) pentru a asigura identitatea medicilor la logare.
+Sistemul va păstra informațiile furnizate de sursa originală, fără a genera recomandări medicale suplimentare. Absența unei reguli de interacțiune nu va fi interpretată drept confirmarea siguranței unei combinații medicamentoase.
 
+**Rezultat funcțional:** O bază de cunoștințe structurată, care conține regulile de interacțiune relevante pentru catalogul medicamentos și relațiile necesare utilizării acestora de către aplicația ASP.NET Core.
+
+## Faza 4: Traducerea automată și validarea datelor
+
+Integrarea serviciului Azure AI Translator pentru traducerea descrierilor farmacologice din limba norvegiană în limba română.
+
+- Identificarea descrierilor textuale distincte asociate regulilor de interacțiune selectate.
+- Implementarea traducerii în loturi prin intermediul Azure AI Translator REST API.
+- Implementarea unui mecanism de caching pentru reutilizarea traducerilor existente și evitarea cererilor redundante.
+- Păstrarea atât a textelor originale, cât și a traducerilor.
+- Verificarea structurală a traducerilor, inclusiv a valorilor numerice, unităților de măsură și câmpurilor lipsă.
+- Gestionarea erorilor de comunicare, a limitelor de utilizare și a reîncercării cererilor eșuate.
+- Gestionarea statutului de verificare și aprobare a traducerilor.
+- Invalidarea aprobărilor anterioare atunci când textul original este modificat.
+
+Traducerile generate automat vor fi diferențiate explicit de cele verificate și aprobate din punct de vedere medical. Validarea structurală automată nu înlocuiește verificarea medicală și lingvistică de specialitate.
+
+**Rezultat funcțional:** Un set de descrieri farmacologice disponibile în limba română, însoțite de textele originale, statutul verificării și informațiile necesare reutilizării traducerilor.
+
+## Faza 5: Persistența și actualizarea bazei de date
+
+Implementarea componentei responsabile de stocarea și actualizarea catalogului farmacologic integrat în PostgreSQL, precum și coordonarea etapelor pipeline-ului ETL.
+
+- Stocarea medicamentelor, substanțelor active, regulilor de interacțiune, grupurilor de substanțe, traducerilor și referințelor bibliografice.
+- Respectarea constrângerilor de unicitate și integritate referențială.
+- Implementarea importurilor tranzacționale pentru prevenirea stărilor inconsistente ale bazei de date.
+- Asigurarea posibilității executării repetate a pipeline-ului fără introducerea înregistrărilor duplicate.
+- Gestionarea versiunilor surselor de date și identificarea înregistrărilor afectate de actualizări.
+- Păstrarea identificatorilor stabili și a referințelor existente la actualizarea catalogului.
+- Separarea datelor nou importate sau neverificate de catalogul aprobat, disponibil aplicației medicale.
+- Implementarea unui mecanism central de coordonare a etapelor de extragere, prelucrare, traducere, validare și import, independent de REST API.
+
+În cazul unei erori de import, sistemul trebuie să păstreze integritatea catalogului existent.
+
+**Rezultat funcțional:** Un pipeline ETL complet funcțional, capabil să construiască și să actualizeze controlat o bază de date PostgreSQL unitară și versionată.
+
+## Faza 6: Implementarea REST API-ului, monitorizarea și testarea sistemului
+
+Dezvoltarea unui REST API folosind FastAPI, prin intermediul căruia modulul Python va comunica cu aplicația ASP.NET Core.
+
+REST API-ul va permite:
+
+- Declanșarea operațiilor de import și actualizare a dataseturilor.
+- Consultarea stării și a rezultatelor execuțiilor pipeline-ului.
+- Accesarea rapoartelor privind calitatea datelor și rezultatele importurilor.
+- Consultarea versiunii curente a catalogului medicamentos publicat.
+- Verificarea disponibilității serviciului.
+
+**Rezultat funcțional:** Un serviciu Python complet funcțional, modular, testabil și accesibil printr-un REST API documentat, capabil să construiască și să întrețină baza de date farmacologică necesară aplicației MedHub.
+
+## Tehnologii utilizate
+
+| Tehnologie | Rol |
+| --- | --- |
+| Python | Limbajul de implementare |
+| Pandas | Prelucrarea și corelarea datelor tabelare |
+| openpyxl | Procesarea fișierelor Excel |
+| lxml | Procesarea fișierelor XML |
+| zipfile | Procesarea arhivelor ZIP |
+| FastAPI | Implementarea REST API-ului |
+| Pydantic | Modelarea și validarea datelor API |
+| HTTPX | Comunicarea cu serviciile externe |
+| Azure AI Translator | Traducerea descrierilor farmacologice |
+| PostgreSQL | Stocarea catalogului farmacologic |
+| Psycopg | Conectarea la baza de date |
+| pytest | Testarea automată |
+| logging | Înregistrarea operațiilor și erorilor |
+| Docker | Containerizarea serviciului |
+
+## Surse de date
+
+- [ANMDMR – Nomenclatorul medicamentelor](https://nomenclator.anm.ro/medicamente)
+- [EMA – Substance Management Service](https://spor.ema.europa.eu/)
+- [FEST – Norwegian Medical Products Agency](https://www.dmp.no/en/about-us/distribution-of-data-on-medicinal-products/electronic-prescription-support-system-fest)
+
+## Limitările proiectului
+
+Modulul reprezintă o componentă software a unui prototip academic, destinată integrării și prelucrării datelor farmacologice.
+
+Catalogul rezultat va include numai medicamentele pentru care pot fi stabilite corespondențe confirmate între sursele utilizate. Sistemul nu garantează acoperirea integrală a pieței farmaceutice și nu înlocuiește evaluarea unui specialist medical.
+
+Utilizarea clinică a informațiilor presupune validarea farmacologică a corespondențelor și a traducerilor, precum și respectarea condițiilor de reutilizare a surselor de date.

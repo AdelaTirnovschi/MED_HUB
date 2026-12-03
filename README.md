@@ -134,9 +134,6 @@ REST API-ul va permite:
 - [EMA – Substance Management Service](https://spor.ema.europa.eu/)
 - [FEST – Norwegian Medical Products Agency](https://www.dmp.no/en/about-us/distribution-of-data-on-medicinal-products/electronic-prescription-support-system-fest)
 
-## Limitările proiectului
-
-Modulul reprezintă o componentă software a unui prototip academic, destinată integrării și prelucrării datelor farmacologice.
 
 Catalogul rezultat va include numai medicamentele pentru care pot fi stabilite corespondențe confirmate între sursele utilizate. Sistemul nu garantează acoperirea integrală a pieței farmaceutice și nu înlocuiește evaluarea unui specialist medical.
 

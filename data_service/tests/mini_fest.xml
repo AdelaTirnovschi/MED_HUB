@@ -1,0 +1,51 @@
+<FEST xmlns="http://www.kith.no/xmlstds/eresept/m30/2014-12-01" xmlns:f="http://www.kith.no/xmlstds/eresept/forskrivning/2014-12-01">
+  <HentetDato>2026-01-01T10:00:00</HentetDato>
+  <KatLegemiddelMerkevare>
+    <OppfLegemiddelMerkevare>
+      <Id>w1</Id><Tidspunkt>t1</Tidspunkt><Status V="A" DN="Aktiv"/>
+      <f:LegemiddelMerkevare>
+        <f:Id>p1</f:Id><f:NavnFormStyrke>Test</f:NavnFormStyrke>
+        <f:AdministreringLegemiddel><f:Administrasjonsvei V="01" DN="Æ"/><f:Administrasjonsvei V="02" DN="Ø"/></f:AdministreringLegemiddel>
+        <f:SortertVirkestoffUtenStyrke><f:Sortering>02</f:Sortering><f:RefVirkestoff>s</f:RefVirkestoff></f:SortertVirkestoffUtenStyrke>
+        <f:SortertVirkestoffMedStyrke><f:Sortering>01</f:Sortering><f:RefVirkestoffMedStyrke>q</f:RefVirkestoffMedStyrke></f:SortertVirkestoffMedStyrke>
+      </f:LegemiddelMerkevare>
+    </OppfLegemiddelMerkevare>
+  </KatLegemiddelMerkevare>
+  <KatLegemiddelVirkestoff>
+    <OppfLegemiddelVirkestoff><Id>w2</Id><Tidspunkt>t2</Tidspunkt><Status V="A"/>
+      <f:LegemiddelVirkestoff><f:Id>g</f:Id><f:NavnFormStyrke>G</f:NavnFormStyrke><f:Atc V="G"/>
+        <f:RefLegemiddelMerkevare>p1</f:RefLegemiddelMerkevare><f:RefPakning>pack</f:RefPakning>
+      </f:LegemiddelVirkestoff>
+    </OppfLegemiddelVirkestoff>
+  </KatLegemiddelVirkestoff>
+  <KatVirkestoff>
+    <OppfVirkestoff><Id>w3</Id><Tidspunkt>t3</Tidspunkt><Status V="A"/>
+      <f:Virkestoff><f:Id>s</f:Id><f:Navn>Stoff</f:Navn><f:RefVirkestoff>s2</f:RefVirkestoff><f:RefVirkestoff>s3</f:RefVirkestoff></f:Virkestoff>
+    </OppfVirkestoff>
+    <OppfVirkestoff><Id>w4</Id><Tidspunkt>t4</Tidspunkt><Status V="A"/>
+      <f:VirkestoffMedStyrke><f:Id>q</f:Id><f:RefVirkestoff>s</f:RefVirkestoff>
+        <f:Styrke V="1.00" U="mg"/><f:Styrkeoperator V="eq" S="test" DN="lik"/>
+        <f:StyrkeNevner V="1" U="ml"/><f:StyrkeOvreVerdi>2</f:StyrkeOvreVerdi>
+        <f:AlternativStyrke V="3" U="g"/><f:AlternativStyrkeNevner V="2" U="l"/>
+        <f:AtcKombipreparat V="X" S="test" DN="Test"/>
+      </f:VirkestoffMedStyrke>
+    </OppfVirkestoff>
+  </KatVirkestoff>
+  <KatInteraksjon>
+    <OppfInteraksjon><Id>w5</Id><Tidspunkt>t5</Tidspunkt><Status V="B"/>
+      <Interaksjon><Id>r</Id><Relevans V="1" DN="Bør unngås"/><KliniskKonsekvens> Økt følsomhet. </KliniskKonsekvens>
+        <Kildegrunnlag V="k" DN="Kilde"/><Handtering>Håndtering</Handtering>
+        <Visningsregel V="1" S="test" DN="vis"/><Visningsregel V="2"/>
+        <Referanse><Kilde>Kilde æ</Kilde><Lenke V="ref"/></Referanse><Referanse><Kilde>To</Kilde></Referanse>
+        <Substansgruppe><Navn>Gruppe</Navn>
+          <Substans><Substans>Én</Substans><Atc V="X" S="sys" DN="Test"/></Substans>
+          <Substans><Substans>To</Substans><RefVirkestoff>s</RefVirkestoff></Substans>
+        </Substansgruppe>
+        <Substansgruppe><Substans><Substans>Tre</Substans><Atc V="Y"/></Substans></Substansgruppe>
+      </Interaksjon>
+    </OppfInteraksjon>
+    <OppfInteraksjon><Id>w6</Id><Tidspunkt>t6</Tidspunkt><Status V="A"/>
+      <InteraksjonIkkeVurdert><Atc V="X" DN="Test" S="sys"/></InteraksjonIkkeVurdert>
+    </OppfInteraksjon>
+  </KatInteraksjon>
+</FEST>

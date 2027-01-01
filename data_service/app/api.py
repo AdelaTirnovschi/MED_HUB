@@ -118,8 +118,11 @@ def ready(backend: Backend):
 
 @app.post("/api/v1/imports", status_code=202, dependencies=protected)
 async def start(request: Request, tasks: BackgroundTasks, backend: Backend) -> Accepted:
-    if request.query_params or any([chunk async for chunk in request.stream()]):
+    if request.query_params:
         raise HTTPException(400, "no_input_expected")
+    async for chunk in request.stream():
+        if chunk:
+            raise HTTPException(400, "no_input_expected")
 
     try:
         job = await run_in_threadpool(backend.start)

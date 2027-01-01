@@ -72,9 +72,10 @@ def pipeline(config: ExtractionConfig, stage: str, job=None):
                 created = load(db, run, version, CONTRACT, sources, catalog, knowledge, translations)
                 if hashes != fingerprints(config):
                     raise ValueError("source_changed")
-                report.update(status="succeeded", result="candidate_created" if created else "version_reused")
+                success = dict(report, status="succeeded", result="candidate_created" if created else "version_reused")
                 db.execute("""UPDATE etl_run SET version=%s,status='succeeded',finished_at=now(),report=%s
-                              WHERE id=%s""", (version, Jsonb(report), run))
+                              WHERE id=%s""", (version, Jsonb(success), run))
+            report = success
         else:
             if hashes != fingerprints(config):
                 raise ValueError("source_changed")
@@ -87,7 +88,7 @@ def pipeline(config: ExtractionConfig, stage: str, job=None):
         report.update(status="failed", error=error)
         if db:
             db.execute("""UPDATE etl_run SET status='failed',finished_at=now(),report=%s,error=%s
-                          WHERE id=%s""", (Jsonb(report), error, run))
+                          WHERE id=%s AND status='running'""", (Jsonb(report), error, run))
     finally:
         if db:
             db.close()

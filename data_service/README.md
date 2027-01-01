@@ -202,4 +202,4 @@ HTTP/1.1 200 OK
 
 Erori 400 pentru corp sau query la import, 401 pentru autentificare, 404 pentru execuție necunoscută, 409 pentru import concurent, 422 pentru UUID invalid, 503 pentru dependențe și 500 pentru erori neașteptate. Execuția în fundal nu supraviețuiește întreruperii procesului. Reconcilierea are loc la următorul import. Jurnalul medhub conține identificatori, etape, durate și contoare. Pentru nivel INFO configurați logging în procesul de lansare.
 
-Verificare locală cu TestClient și serviciu simulat, 33 teste trecute, un test PostgreSQL omis. Rularea CLI până la translate a produs 17 rânduri acceptate, 32.975 respinse, 4 reguli și 13 texte fără traducere. Prototip academic, fără validare clinică.
+Verificare locală cu TestClient și serviciu simulat, 34 teste trecute, un test PostgreSQL omis. Rularea CLI până la translate a produs 17 rânduri acceptate, 32.975 respinse, 4 reguli și 13 texte fără traducere. Repetarea a confirmat aceeași versiune și aceleași rezultate logice. Prototip academic, fără validare clinică.

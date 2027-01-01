@@ -81,6 +81,16 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(result["error"], "source_changed")
         self.assertIs(db.transaction.return_value.__exit__.call_args.args[0], ValueError)
 
+    def test_failed_commit(self):
+        db = MagicMock()
+        db.transaction.return_value.__exit__.side_effect = psycopg.OperationalError
+        with (patch("app.pipeline.etl.REPORTS", self.root),
+              patch("app.pipeline.etl.run_extraction", return_value=fixture()),
+              patch("app.pipeline.etl.load", return_value=True)):
+            result = pipeline(self.config, "load", (db, uuid4()))
+        self.assertEqual(result["status"], "failed")
+        self.assertNotIn("result", result)
+
     @unittest.skipUnless(os.getenv("MEDHUB_TEST_DATABASE_URL"), "PostgreSQL test unavailable")
     def test_postgres(self):
         url = os.environ["MEDHUB_TEST_DATABASE_URL"]

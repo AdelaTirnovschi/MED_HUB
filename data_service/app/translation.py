@@ -15,9 +15,12 @@ import httpx
 from .interactions import Knowledge
 
 FIELDS = ("consequence", "mechanism", "handling", "situation")
-CONTRACT = "azure:3.0:nb:ro:v1"
-MAX_TEXTS = 1000
-MAX_CHARS = 50000
+CONTRACT = "google:basic:v2:no:ro:text:nmt:v1"
+ENDPOINT = "https://translation.googleapis.com/language/translate/v2"
+MAX_TEXTS = 128
+MAX_BYTES = 100_000
+TARGET_CHARS = 5_000
+DEFAULT_LIMIT = 5_000
 SIGNALS = re.compile(
     r"[<>≤≥=±~]|[0-9]+(?:[.,][0-9]+)?|[%/×]|(?<=\d)\s*[-–—]\s*(?=\d)|"
     r"\b(?:mg|µg|μg|mcg|g|ml|l|mmol|mol|ie|ui|kg|timer?|døgn|dager?|ganger|"
@@ -88,50 +91,57 @@ def validate(original: str, translated: str) -> Translation:
     return Translation(original, translated, "structural_issues" if flags else "automatic", tuple(flags))
 
 
+def request_body(texts: list[str]) -> bytes:
+    payload = {"q": texts, "source": "no", "target": "ro", "format": "text", "model": "nmt"}
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
 def batches(texts):
     batch = []
     size = 0
     for text in texts:
-        length = len(text.encode("utf-16-le")) // 2
-        if length > MAX_CHARS:
+        if len(request_body([text])) > MAX_BYTES:
             continue
-        if len(batch) == MAX_TEXTS or size + length > MAX_CHARS:
+        if batch and (len(batch) == MAX_TEXTS or size + len(text) > TARGET_CHARS
+                      or len(request_body([*batch, text])) > MAX_BYTES):
             yield batch
             batch, size = [], 0
         batch.append(text)
-        size += length
+        size += len(text)
     if batch:
         yield batch
 
 
-class Azure:
-    def __init__(self, client: httpx.Client, key: str, endpoint: str, region: str = ""):
+class GoogleTranslator:
+    def __init__(self, client: httpx.Client, key: str, limit: int):
         self.client = client
-        self.endpoint = endpoint.rstrip("/") + "/translate"
-        self.headers = {"Ocp-Apim-Subscription-Key": key}
-        if region:
-            self.headers["Ocp-Apim-Subscription-Region"] = region
+        self.headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
+        self.limit = limit
 
     @classmethod
     def configured(cls, client: httpx.Client):
-        key = os.getenv("AZURE_TRANSLATOR_KEY")
-        endpoint = os.getenv("AZURE_TRANSLATOR_ENDPOINT", "")
+        key = os.getenv("GOOGLE_TRANSLATION_API_KEY", "").strip()
         if os.getenv("MEDHUB_TRANSLATION_AUTHORIZED") != "yes" or not key:
             return None
-        if not re.fullmatch(r"https://api(?:-[a-z]+)?\.cognitive\.microsofttranslator\.com/?", endpoint):
-            return None
-        return cls(client, key, endpoint, os.getenv("AZURE_TRANSLATOR_REGION", ""))
+        raw = os.getenv("MEDHUB_TRANSLATION_MAX_CHARS", str(DEFAULT_LIMIT))
+        if not re.fullmatch(r"[1-9][0-9]{0,8}", raw):
+            raise ValueError("invalid_translation_limit")
+        return cls(client, key, int(raw))
 
     def request(self, texts: list[str], stats: Counter) -> list[str]:
+        body = request_body(texts)
+        if not texts or len(texts) > MAX_TEXTS or len(body) > MAX_BYTES:
+            raise ValueError("invalid_batch")
+        length = sum(map(len, texts))
         for attempt in range(3):
+            if stats["characters"] + length > self.limit:
+                raise ValueError("character_limit")
             stats["requests"] += 1
-            stats["characters"] += sum(map(len, texts))
+            stats["characters"] += length
             delay = 2 ** attempt
             try:
                 response = self.client.post(
-                    self.endpoint, headers=self.headers, timeout=20, follow_redirects=False,
-                    params={"api-version": "3.0", "from": "nb", "to": "ro"},
-                    json=[{"Text": t} for t in texts])
+                    ENDPOINT, headers=self.headers, timeout=20, follow_redirects=False, content=body)
             except httpx.TimeoutException:
                 error = "timeout"
             except httpx.RequestError:
@@ -139,14 +149,13 @@ class Azure:
             else:
                 if response.status_code == 200:
                     try:
-                        data = response.json()
+                        data = response.json()["data"]["translations"]
                         if not isinstance(data, list) or len(data) != len(texts):
                             raise ValueError
                         output = []
                         for item in data:
-                            translated, = item["translations"]
-                            value = translated["text"]
-                            if translated["to"] != "ro" or not isinstance(value, str) or not value.strip():
+                            value = item["translatedText"]
+                            if not isinstance(value, str) or not value.strip():
                                 raise ValueError
                             output.append(value)
                         return output
@@ -165,7 +174,7 @@ class Azure:
         raise ValueError(error)
 
 
-def translate(knowledge: Knowledge, cache: Path, azure: Azure | None = None) -> Translations:
+def translate(knowledge: Knowledge, cache: Path, google: GoogleTranslator | None = None) -> Translations:
     fields = {}
     texts = {}
     stats = Counter()
@@ -195,11 +204,21 @@ def translate(knowledge: Knowledge, cache: Path, azure: Azure | None = None) -> 
                     texts[digest] = item
                     stats["hits"] += 1
         pending = [v.original for v in texts.values() if not v.translated]
-        if azure:
-            for batch in batches(pending):
+        if google:
+            for candidates in batches(pending):
+                remaining = google.limit - stats["characters"]
+                if not remaining:
+                    break
+                batch = []
+                for text in candidates:
+                    if len(text) <= remaining:
+                        batch.append(text)
+                        remaining -= len(text)
+                if not batch:
+                    continue
                 stats["batches"] += 1
                 try:
-                    output = azure.request(batch, stats)
+                    output = google.request(batch, stats)
                 except ValueError as exc:
                     for original in batch:
                         errors[fingerprint(original)] = str(exc)
@@ -223,10 +242,15 @@ def translate(knowledge: Knowledge, cache: Path, azure: Azure | None = None) -> 
                         invalidated.append((rule, field, previous[0]))
                 db.execute("INSERT OR REPLACE INTO fields VALUES (?,?,?)", (rule, field, digest))
     for digest, item in texts.items():
-        if not item.translated and azure:
-            errors.setdefault(digest, "oversize_or_skipped")
-            texts[digest] = replace(item, status="failed")
-    report = dict(distinct=len(texts), required_characters=required_characters,
+        if not item.translated and google:
+            if len(request_body([item.original])) > MAX_BYTES:
+                errors[digest] = "oversize"
+            if digest in errors:
+                texts[digest] = replace(item, status="failed")
+            else:
+                stats["deferred"] += 1
+    report = dict(contract=CONTRACT, character_limit=google.limit if google else None,
+                  deferred=stats["deferred"], distinct=len(texts), required_characters=required_characters,
                   hits=stats["hits"], batches=stats["batches"],
                   requests=stats["requests"], characters=stats["characters"],
                   translated=sum(bool(t.translated) for t in texts.values()),

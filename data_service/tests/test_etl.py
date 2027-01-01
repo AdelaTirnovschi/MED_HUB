@@ -12,13 +12,16 @@ from app.config import source_paths
 from app.interactions import process
 from app.persistence import Busy, begin, digest, interaction_rows, load, product_rows, variant_id
 from app.pipeline.etl import CONTRACT, fingerprints, pipeline
-from app.translation import translate
+from app.translation import CONTRACT as TEXT_CONTRACT, translate
 from test_interactions import knowledge
 from test_matching import fixture
 
 
 class Pipeline(unittest.TestCase):
     def setUp(self):
+        authorization = patch.dict(os.environ, MEDHUB_TRANSLATION_AUTHORIZED="no")
+        authorization.start()
+        self.addCleanup(authorization.stop)
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -51,7 +54,7 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(len(rows["fest_substance"]), 2)
         self.assertEqual(len(rows["matching"]), 2)
         self.assertEqual(len(keys), 2)
-        self.assertNotEqual(digest([CONTRACT, self.sources]), digest(["medhub-v1", self.sources]))
+        self.assertNotEqual(digest([CONTRACT, self.sources]), digest(["medhub-v3", self.sources]))
         self.catalog.products[0] = replace(first, fest_ids=(("b",),))
         self.assertRaisesRegex(ValueError, "composition_conflict", product_rows, "v", self.catalog)
 
@@ -154,6 +157,34 @@ class Pipeline(unittest.TestCase):
         with patch("app.persistence.connect", return_value=db):
             self.assertRaises(Busy, begin)
         db.close.assert_called_once()
+
+    @unittest.skipUnless(os.getenv("MEDHUB_TEST_DATABASE_URL"), "PostgreSQL test unavailable")
+    def test_postgres_translation_versions(self):
+        previous = "azure:3.0:nb:ro:v1"
+        with patch("app.translation.CONTRACT", previous):
+            legacy = translate(self.rules, self.root / "legacy")
+        versions = {}
+        with psycopg.connect(os.environ["MEDHUB_TEST_DATABASE_URL"], autocommit=True) as db:
+            with db.transaction(force_rollback=True):
+                for contract, provider, texts in (("medhub-v3", previous, legacy),
+                                                   (CONTRACT, TEXT_CONTRACT, self.translations)):
+                    version = digest([contract, str(self.root)])
+                    run = uuid4()
+                    db.execute("INSERT INTO etl_run(id,status,stage) VALUES (%s,'running','load')", (run,))
+                    with patch("app.persistence.CONTRACT", provider):
+                        load(db, run, version, contract, self.sources, self.catalog, self.rules, texts)
+                    db.execute("""UPDATE etl_run SET version=%s,status='succeeded',finished_at=now()
+                                  WHERE id=%s""", (version, run))
+                    versions[version] = (run, provider, texts)
+                for version, (run, provider, texts) in versions.items():
+                    rows = db.execute("""SELECT r.rule,r.field,r.digest,o.contract,t.status
+                                         FROM rule_text r JOIN original_text o ON o.digest=r.digest
+                                         JOIN run_translation rt ON rt.digest=r.digest
+                                         JOIN translation t ON (t.digest,t.revision)=(rt.digest,rt.revision)
+                                         WHERE r.version=%s AND rt.run=%s""", (version, run)).fetchall()
+                    self.assertCountEqual(rows, [(*field, key, provider, texts.texts[key].status)
+                                                 for field, key in texts.fields.items()])
+                self.assertFalse(legacy.texts.keys() & self.translations.texts.keys())
 
     @unittest.skipUnless(os.getenv("MEDHUB_TEST_DATABASE_URL"), "PostgreSQL test unavailable")
     def test_postgres_member_hit(self):

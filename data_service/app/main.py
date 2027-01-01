@@ -36,7 +36,10 @@ def main(argv: list[str] | None = None) -> int:
         if "interactions" in report:
             print("rules", report["interactions"]["counts"].get("relevant", 0))
         if "translations" in report:
-            print("translations", report["translations"]["statuses"])
+            stats = report["translations"]
+            print("translations", stats["statuses"])
+            print("requests", stats["requests"], "characters", stats["characters"],
+                  "limit", stats["character_limit"], "deferred", stats["deferred"])
         return int(report["status"] != "succeeded")
     try:
         result = run_extraction(config)

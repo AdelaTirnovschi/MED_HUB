@@ -156,7 +156,8 @@ def report(run_id: UUID, backend: Backend) -> dict:
                       "combinations", "formulation_unknown", "dose_comparisons", "composition_diagnostic")),
         ("interactions", ("read", "counts", "codes", "missing", "not_evaluated", "unique_selectors")),
         ("translations", ("distinct", "hits", "batches", "characters", "statuses", "flags",
-                          "missing_fields", "required_characters", "requests", "invalidated")),
+                          "missing_fields", "required_characters", "requests", "invalidated",
+                          "contract", "character_limit", "deferred")),
     ):
         if section in data:
             result[section] = {key: data[section][key] for key in allowed if key in data[section]}

@@ -63,10 +63,10 @@ Sistemul va păstra informațiile furnizate de sursa originală, fără a genera
 
 ## Faza 4: Traducerea automată și validarea datelor
 
-Integrarea serviciului Azure AI Translator pentru traducerea descrierilor farmacologice din limba norvegiană în limba română.
+Integrarea serviciului Google Cloud Translation Basic API v2 pentru traducerea descrierilor farmacologice din limba norvegiană în limba română.
 
 - Identificarea descrierilor textuale distincte asociate regulilor de interacțiune selectate.
-- Implementarea traducerii în loturi prin intermediul Azure AI Translator REST API.
+- Implementarea traducerii în loturi prin intermediul Google Cloud Translation Basic API v2.
 - Implementarea unui mecanism de caching pentru reutilizarea traducerilor existente și evitarea cererilor redundante.
 - Păstrarea atât a textelor originale, cât și a traducerilor.
 - Verificarea structurală a traducerilor, inclusiv a valorilor numerice, unităților de măsură și câmpurilor lipsă.
@@ -121,7 +121,7 @@ REST API-ul va permite:
 | FastAPI | Implementarea REST API-ului |
 | Pydantic | Modelarea și validarea datelor API |
 | HTTPX | Comunicarea cu serviciile externe |
-| Azure AI Translator | Traducerea descrierilor farmacologice |
+| Google Cloud Translation Basic API v2 | Traducerea descrierilor farmacologice |
 | PostgreSQL | Stocarea catalogului farmacologic |
 | Psycopg | Conectarea la baza de date |
 | pytest | Testarea automată |

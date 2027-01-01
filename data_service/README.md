@@ -127,11 +127,28 @@ Verificare XML independentă pentru ID_65AD5FF5-7260-443F-8AEC-9F8A012808F2 (V03
 
 ## Faza 4 · Traducere
 
-`app/translation.py` selectează cele patru câmpuri farmacologice. Textele norvegiene inspectate folosesc Bokmål. Contractul este nb → ro, Azure Translator v3.0, conform [limitelor](https://learn.microsoft.com/azure/ai-services/translator/service-limits), [limbilor](https://learn.microsoft.com/en-us/azure/ai-services/translator/language-support) și [autentificării](https://learn.microsoft.com/en-us/azure/cognitive-services/translator/quickstart-translator) consultate la 01.01.2027. Se limitează loturile la 1.000 texte și 50.000 unități UTF-16. Se verifică ordinea, limba țintă, numărul și conținutul răspunsurilor. Maximum trei încercări pentru timeout, 429 și erori tranzitorii selectate.
+`app/translation.py` selectează cele patru câmpuri farmacologice. Google Cloud Translation Basic API v2 folosește `no` → `ro`, format `text`, model `nmt`. Clientul HTTPX trimite JSON prin POST la `https://translation.googleapis.com/language/translate/v2`. Cheia din `GOOGLE_TRANSLATION_API_KEY` se transmite exclusiv prin `x-goog-api-key`. Răspunsul `data.translations` trebuie să conțină câte un `translatedText` nevid pentru fiecare intrare, în ordinea cererii.
 
-Cache SQLite local sub reports, cheie SHA-256 pe contract și original exact. Revizuirea explicită prin save_review este rezervată unui proces autorizat extern. Modificarea originalului invalidează asocierea cu aprobarea precedentă. Semnalele structurale sunt indicative, cu revizuire necesară pentru valori numerice. Aceste verificări nu garantează traducerea semantică sau medicală.
+Loturile cuprind cel mult 128 de texte și 100.000 de octeți pentru întregul corp JSON UTF-8. Ținta este 5.000 de caractere per lot. Un text mai lung se trimite separat dacă încape în limite. Textele care depășesc limita de octeți sunt marcate `failed` cu `oversize`. Documentație Google pentru [limite](https://cloud.google.com/translate/quotas), [API v2](https://cloud.google.com/translate/docs/reference/rest/v2/translate) și [limbi](https://cloud.google.com/translate/docs/languages).
 
-Testele cu transport HTTP simulat acoperă timeout, retry, cache și invalidare. Azure real neverificat. Numai după confirmarea drepturilor de procesare și a costurilor, configurați AZURE_TRANSLATOR_KEY, AZURE_TRANSLATOR_ENDPOINT (https://api.cognitive.microsofttranslator.com), AZURE_TRANSLATOR_REGION dacă este necesară și MEDHUB_TRANSLATION_AUTHORIZED=yes. Fără autorizare se păstrează originalele și starea absent pentru textele fără cache.
+Cache SQLite local în `reports/translations-google-v2.sqlite`, cu cheie SHA-256 pe contractul `google:basic:v2:no:ro:text:nmt:v1` și originalul exact. Cache-ul anterior se păstrează separat. Revizuirea explicită prin save_review este rezervată unui proces autorizat extern. Modificarea originalului invalidează asocierea cu aprobarea precedentă. Semnalele structurale sunt indicative, cu revizuire necesară pentru valori numerice. Aceste verificări nu garantează traducerea semantică sau medicală.
+
+Cererile externe necesită `MEDHUB_TRANSLATION_AUTHORIZED=yes` și o cheie configurată. În lipsa lor, textele fără cache rămân `absent`. Plafonul `MEDHUB_TRANSLATION_MAX_CHARS` este un întreg pozitiv de maximum nouă cifre, implicit 5.000 de caractere pe rulare. O valoare invalidă oprește etapa înainte de orice cerere. Plafonul se aplică și la `load` și importurile API. Fiecare încercare consumă lungimea textelor trimise, inclusiv la timeout. Sunt permise maximum trei încercări pentru timeout, 429 și erori tranzitorii selectate. Textele amânate rămân `absent` și apar în contorul `deferred`. Cache-ul reutilizat nu consumă plafonul.
+
+Pentru un eșantion real, numai după autorizarea costurilor și a procesării, rulați din `MED_HUB\data_service` cu cheia deja configurată în mediu. Fiecare rulare are un plafon propriu.
+
+```powershell
+if (-not $env:GOOGLE_TRANSLATION_API_KEY) { throw 'Lipsește cheia Google din mediu' }
+$env:MEDHUB_TRANSLATION_MAX_CHARS = '1000'
+$env:MEDHUB_TRANSLATION_AUTHORIZED = 'yes'
+try {
+    ..\.venv\Scripts\python.exe -m app.main --stage translate
+} finally {
+    $env:MEDHUB_TRANSLATION_AUTHORIZED = 'no'
+}
+```
+
+CLI afișează stările și contoarele `requests`, `characters`, `limit` și `deferred`. În exemplu, `characters` nu poate depăși 1.000. Dacă toate textele au deja traduceri în cache, numărul de cereri este zero. Testele automate folosesc transport HTTP simulat.
 
 ## Faza 5 · ETL și PostgreSQL
 
@@ -150,7 +167,7 @@ psql "$env:MEDHUB_DATABASE_URL" -v ON_ERROR_STOP=1 -f sql/bootstrap.sql
 ..\.venv\Scripts\python.exe -m pip check
 ```
 
-Setați MEDHUB_DATABASE_URL în mediu pentru baza de dezvoltare. Executați bootstrap o singură dată pe o bază nouă, goală, PostgreSQL 15 sau ulterior. Păstrați baza v1 separată, inclusiv istoricul. Contractul `medhub-v3` generează o versiune distinctă de v2 pentru aceleași fișiere, cu aceeași schemă SQL. Pentru testul PostgreSQL folosiți o bază separată inițializată identic și MEDHUB_TEST_DATABASE_URL. Testul creează date sintetice. EF Core va reproduce DDL în producție. Python nu aplică migrări.
+Setați MEDHUB_DATABASE_URL în mediu pentru baza de dezvoltare. Executați bootstrap o singură dată pe o bază nouă, goală, PostgreSQL 15 sau ulterior. Păstrați baza v1 separată, inclusiv istoricul. Contractul `medhub-v4` păstrează schema SQL și creează o versiune distinctă de `medhub-v3` pentru aceleași fișiere. Catalogul v3, textele și reviziile lui rămân intacte. Baza deja inițializată nu necesită bootstrap sau migrare. Pentru testul PostgreSQL folosiți o bază separată inițializată identic și MEDHUB_TEST_DATABASE_URL. Testul creează date sintetice. EF Core va reproduce DDL în producție. Python nu aplică migrări.
 
 `app/main.py` păstrează extracția implicită. `app/pipeline/etl.py` coordonează filtrele, verifică SHA-256 înainte și după procesare și scrie raportul JSON local sub reports. Versiunea derivă din amprente și contractul de transformare. Reviziile traducerilor se leagă de rulare. `app/persistence.py` folosește [Psycopg 3](https://www.psycopg.org/psycopg3/docs/basic/transactions.html) și [blocare consultativă PostgreSQL](https://www.postgresql.org/docs/current/explicit-locking.html) pe sesiune. La următorul import, după obținerea blocării, execuțiile abandonate devin failed cu eroarea interrupted în DB și raport. Dacă se pierde conexiunea, raportul local indică database_state=unconfirmed. La reconectare, statusul din PostgreSQL este autoritativ. Un commit confirmat în DB rămâne intact. Tranzacția de încărcare începe după traducere.
 
@@ -221,7 +238,7 @@ HTTP/1.1 200 OK
 
 Erori 400 pentru corp sau query la import, 401 pentru autentificare, 404 pentru execuție necunoscută, 409 pentru import concurent, 422 pentru UUID invalid, 503 pentru dependențe și 500 pentru erori neașteptate. Execuția în fundal nu supraviețuiește întreruperii procesului. Reconcilierea are loc la următorul import. Jurnalul medhub conține identificatori, etape, durate și contoare. Pentru nivel INFO configurați logging în procesul de lansare.
 
-Verificare locală cu TestClient și serviciu simulat, 50 teste trecute, două teste PostgreSQL omise. Testul `test_postgres_member_hit` compară relațiile Python cu view-ul SQL într-o tranzacție anulată la final. Rularea CLI până la translate a produs 24.549 rânduri acceptate, 8.443 respinse, 3.032 reguli și 5.699 texte distincte cu 1.122.512 caractere. Toate traducerile sunt absente, fără cereri Azure. Prototip academic, fără validare clinică.
+Verificare locală cu TestClient și serviciu simulat, 60 de teste trecute, inclusiv integrarea PostgreSQL 17 într-o instanță temporară. Testul `test_postgres_member_hit` compară relațiile Python cu view-ul SQL într-o tranzacție anulată la final. Rularea CLI până la translate a produs 24.549 rânduri acceptate, 8.443 respinse, 3.032 reguli și 5.699 texte distincte cu 1.122.512 caractere. Toate traducerile sunt absente, fără cereri externe. Prototip academic, fără validare clinică.
 
 ## Audit înainte și după
 
@@ -233,4 +250,4 @@ Din 32.992 rânduri distincte, 7.449 au nume necunoscute, 874 au compoziție nec
 
 Exemple verificate în Excel, CSV și XML. Rândul 31, ABATIXENT, folosește înregistrările 80031 și 80021 pentru SMS 100000091294 și FEST ID_A6D5CEF8-C3A9-47AB-8A27-3F15638066FA. Rândul 14344 folosește SMS 100000092610 și 100000091629, înregistrările 94791 și 83636. Obiectele FEST ID_4F821786-24A5-420D-8C03-BA97CC67E222 și ID_4A5A0004-7069-4408-9248-0621DD4FB602 apar în ordine inversă în produsul norvegian. Rândul 29 are nume nerezolvat, 524 are DCI generic COMBINATII, 835–836 au coduri contradictorii. Rândul 4153 păstrează identitatea cu ATC absent.
 
-Raportul local pentru rularea 8157f30f-67ce-4c71-999b-fe495d8044e5 a ocupat 353.503 octeți și a necesitat 73,326 s până la traducere, fără cereri externe. Durata depinde de mediu. Testele cu mock verifică contractele de lot, erori și reîncercări, revizii, SQL parametrizat, rollback și recuperare. Integrarea reală PostgreSQL și Azure rămâne de verificat.
+Raportul local pentru rularea 8157f30f-67ce-4c71-999b-fe495d8044e5 a ocupat 353.503 octeți și a necesitat 73,326 s până la traducere, fără cereri externe. Durata depinde de mediu. Testele cu mock verifică contractele de lot, erori și reîncercări, revizii, SQL parametrizat, rollback și recuperare. Testele de integrare PostgreSQL verifică și coexistența contractelor v3 și v4. Verificarea automată Google folosește răspunsuri simulate.

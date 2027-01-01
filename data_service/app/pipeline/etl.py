@@ -16,11 +16,11 @@ from ..interactions import process
 from ..matching import match_catalog
 from ..models.extraction import ExtractionError
 from ..persistence import begin, digest, load
-from ..translation import Azure, translate
+from ..translation import GoogleTranslator, translate
 from .orchestrator import run_extraction
 
 REPORTS = Path(__file__).resolve().parents[2] / "reports"
-CONTRACT = "medhub-v3"
+CONTRACT = "medhub-v4"
 logger = logging.getLogger("medhub")
 
 
@@ -46,7 +46,7 @@ def error_code(exc: Exception, stage: str) -> str:
     if isinstance(exc, ValueError) and str(exc) in (
             "source_changed", "incomplete_extraction", "variant_conflict", "conflicting_source_ids",
             "composition_conflict", "version_conflict", "text_conflict", "translation_conflict",
-            "invalid_cache"):
+            "invalid_cache", "invalid_translation_limit"):
         return str(exc)
     return "unexpected_error"
 
@@ -95,7 +95,8 @@ def pipeline(config: ExtractionConfig, stage: str, job=None):
         if stage in ("translate", "load"):
             progress("translate")
             with httpx.Client() as client:
-                translations = translate(knowledge, REPORTS / "translations.sqlite", Azure.configured(client))
+                translations = translate(knowledge, REPORTS / "translations-google-v2.sqlite",
+                                         GoogleTranslator.configured(client))
             report["translations"] = translations.report
         if db:
             progress("load")

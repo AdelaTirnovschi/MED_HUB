@@ -118,3 +118,11 @@ Verificare locală repetată pe exporturile canonice din decembrie 2026 cu 19 te
 Extinderea dovezilor de formulare folosește RCP EMA [Norvir](https://www.ema.europa.eu/ro/documents/product-information/norvir-epar-product-information_ro.pdf) și [Brilique](https://www.ema.europa.eu/ro/documents/product-information/brilique-epar-product-information_ro.pdf), §§2–4.2, consultate la 01.01.2027. Pentru Brilique concentrația apare separat de denumire.
 
 Rezultat actualizat cu 21 teste trecute, 17/32.992 produse și 77 legături. Din 11.159 reguli, 4 relevante, 10.559 nerelevante, 596 nerezolvate. Cele 458 intrări neevaluate rămân independente. Verificarea XML prin ElementTree a comparat toate cele 4 reguli, inclusiv textele, selectorii și bibliografia. Exemplu ID_355145C0-768C-463E-A313-9FD000E7F402 cu B01AF02 și grupul care include J05AE03.
+
+## Faza 4 · Traducere
+
+`app/translation.py` selectează cele patru câmpuri farmacologice. Textele norvegiene inspectate folosesc Bokmål. Contractul este nb → ro, Azure Translator v3.0, conform [limitelor](https://learn.microsoft.com/azure/ai-services/translator/service-limits), [limbilor](https://learn.microsoft.com/en-us/azure/ai-services/translator/language-support) și [autentificării](https://learn.microsoft.com/en-us/azure/cognitive-services/translator/quickstart-translator) consultate la 01.01.2027. Se limitează loturile la 1.000 texte și 50.000 unități UTF-16. Se verifică ordinea, limba țintă, numărul și conținutul răspunsurilor. Maximum trei încercări pentru timeout, 429 și erori tranzitorii selectate.
+
+Cache SQLite local sub reports, cheie SHA-256 pe contract și original exact. Revizuirea explicită prin save_review este rezervată unui proces autorizat extern. Modificarea originalului invalidează asocierea cu aprobarea precedentă. Semnalele structurale sunt indicative, cu revizuire necesară pentru valori numerice. Aceste verificări nu garantează traducerea semantică sau medicală.
+
+24 teste trecute, inclusiv transport HTTP simulat. Azure real neverificat. Numai după confirmarea drepturilor de procesare și a costurilor, configurați AZURE_TRANSLATOR_KEY, AZURE_TRANSLATOR_ENDPOINT (https://api.cognitive.microsofttranslator.com), AZURE_TRANSLATOR_REGION dacă este necesară și MEDHUB_TRANSLATION_AUTHORIZED=yes. Fără autorizare se păstrează originalele și starea absent pentru textele fără cache.

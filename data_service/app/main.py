@@ -15,8 +15,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--anmdmr", type=Path)
     parser.add_argument("--ema", type=Path)
     parser.add_argument("--fest", type=Path)
+    parser.add_argument("--stage", choices=("extract", "match", "interactions", "translate", "load"),
+                        default="extract")
     args = parser.parse_args(argv)
     config = source_paths(args.datasets_dir, anmdmr=args.anmdmr, ema=args.ema, fest=args.fest)
+    if args.stage != "extract":
+        from .pipeline.etl import pipeline
+        import psycopg
+        from .persistence import Busy, Unavailable
+
+        try:
+            report = pipeline(config, args.stage)
+        except (Busy, Unavailable, psycopg.Error, OSError) as exc:
+            print(type(exc).__name__, file=sys.stderr)
+            return 2
+        print(report["run_id"], report["status"], report.get("version"), report.get("result", report.get("error")))
+        if "matching" in report:
+            print("accepted", report["matching"]["accepted_rows"], "rejected", report["matching"]["rejected_rows"])
+        if "interactions" in report:
+            print("rules", report["interactions"]["counts"].get("relevant", 0))
+        if "translations" in report:
+            print("translations", report["translations"]["statuses"])
+        return int(report["status"] != "succeeded")
     try:
         result = run_extraction(config)
     except ExtractionError as exc:

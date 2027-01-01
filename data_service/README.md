@@ -126,3 +126,28 @@ Rezultat actualizat cu 21 teste trecute, 17/32.992 produse și 77 legături. Din
 Cache SQLite local sub reports, cheie SHA-256 pe contract și original exact. Revizuirea explicită prin save_review este rezervată unui proces autorizat extern. Modificarea originalului invalidează asocierea cu aprobarea precedentă. Semnalele structurale sunt indicative, cu revizuire necesară pentru valori numerice. Aceste verificări nu garantează traducerea semantică sau medicală.
 
 24 teste trecute, inclusiv transport HTTP simulat. Azure real neverificat. Numai după confirmarea drepturilor de procesare și a costurilor, configurați AZURE_TRANSLATOR_KEY, AZURE_TRANSLATOR_ENDPOINT (https://api.cognitive.microsofttranslator.com), AZURE_TRANSLATOR_REGION dacă este necesară și MEDHUB_TRANSLATION_AUTHORIZED=yes. Fără autorizare se păstrează originalele și starea absent pentru textele fără cache.
+
+## Faza 5 · ETL și PostgreSQL
+
+Din `MED_HUB\data_service` în PowerShell, cu Python ≥3.12 și mediul virtual existent la rădăcină.
+
+```powershell
+..\.venv\Scripts\python.exe -m pip install -r ..\requirements.txt
+..\.venv\Scripts\python.exe -m app.main
+..\.venv\Scripts\python.exe -m app.main --stage match
+..\.venv\Scripts\python.exe -m app.main --stage interactions
+..\.venv\Scripts\python.exe -m app.main --stage translate
+psql "$env:MEDHUB_DATABASE_URL" -v ON_ERROR_STOP=1 -f sql/bootstrap.sql
+..\.venv\Scripts\python.exe -m app.main --stage load
+..\.venv\Scripts\python.exe -m compileall -q app tests
+..\.venv\Scripts\python.exe -m unittest discover -s tests -v
+..\.venv\Scripts\python.exe -m pip check
+```
+
+Setați MEDHUB_DATABASE_URL în mediu pentru baza de dezvoltare. Executați bootstrap o singură dată pe o bază goală. Pentru testul PostgreSQL folosiți o bază separată inițializată identic și MEDHUB_TEST_DATABASE_URL. Testul creează date sintetice. EF Core va reproduce DDL în producție. Python nu aplică migrări.
+
+`app/main.py` păstrează extracția implicită. `app/pipeline/etl.py` coordonează filtrele, verifică SHA-256 înainte și după procesare și scrie raportul JSON local sub reports. Versiunea derivă din amprente și contractul de transformare. Reviziile traducerilor se leagă de rulare. `app/persistence.py` folosește [Psycopg 3](https://www.psycopg.org/psycopg3/docs/basic/transactions.html) și [blocare consultativă PostgreSQL](https://www.postgresql.org/docs/current/explicit-locking.html) pe sesiune. La următorul import, după obținerea blocării, execuțiile abandonate devin failed. Tranzacția de încărcare începe după traducere.
+
+`sql/bootstrap.sql` leagă catalog de source_version, product și interaction. Varianta stabilă folosește CIM, referința APP și ambalajul exact. Modificarea acestei combinații creează o identitate nouă. Coliziunile în același import opresc încărcarea. Composition și matching leagă SMS, denumirea sursă, substanța, concentrația și produsul FEST. Grupurile, membrii, hiturile, bibliografia și afișarea păstrează ordinea. Original_text, rule_text, translation și run_translation păstrează versiunile textelor. JSONB servește metadatelor sursă și rapoartelor.
+
+Importul creează sau reutilizează exclusiv versiuni candidate. Publicarea viitoare necesită verificarea integrității, aprobarea de specialitate a catalogului și a traducerilor exacte, apoi schimbarea atomică a versiunii active printr-un proces autorizat separat. Nicio promovare automată. 28 teste trecute, unul omis pentru PostgreSQL indisponibil. Tranzacțiile și concurența reale rămân de verificat.

@@ -136,19 +136,27 @@ async def start(request: Request, tasks: BackgroundTasks, backend: Backend) -> A
 def status(run_id: UUID, backend: Backend) -> Status:
     state, stage, started, finished, version, error, report = backend.read(run_id)
     return Status(run_id=run_id, status=state, stage=stage, started_at=started, finished_at=finished,
-                  version=version, error=error, result=report.get("result"),
+                  version=version, error=error, result=report.get("result") if state == "succeeded" else None,
                   sources={name: info["sha256"] for name, info in report.get("sources", {}).items()})
 
 
 @app.get("/api/v1/imports/{run_id}/report", dependencies=protected)
 def report(run_id: UUID, backend: Backend) -> dict:
-    data = backend.read(run_id)[-1]
-    result = {key: data[key] for key in ("run_id", "stage", "status", "version", "result", "error")
+    state, stage, _, _, version, error, data = backend.read(run_id)
+    result = {key: data[key] for key in ("version", "result", "elapsed_seconds", "failed_sources")
               if key in data}
+    result.update(run_id=str(run_id), status=state, stage=stage, error=error)
+    if version:
+        result["version"] = version
+    if state != "succeeded":
+        result.pop("result", None)
     for section, allowed in (
-        ("matching", ("rows", "distinct", "products", "coverage", "rejection_counts", "matches")),
-        ("interactions", ("read", "counts", "codes", "missing", "not_evaluated")),
-        ("translations", ("distinct", "hits", "batches", "characters", "statuses", "flags", "missing_fields")),
+        ("matching", ("rows", "distinct", "products", "coverage", "rejection_counts", "matches",
+                      "identities", "atc_status", "eligible_sms", "fest_identities", "identity_links",
+                      "combinations", "formulation_unknown", "dose_comparisons", "composition_diagnostic")),
+        ("interactions", ("read", "counts", "codes", "missing", "not_evaluated", "unique_selectors")),
+        ("translations", ("distinct", "hits", "batches", "characters", "statuses", "flags",
+                          "missing_fields", "required_characters", "requests", "invalidated")),
     ):
         if section in data:
             result[section] = {key: data[section][key] for key in allowed if key in data[section]}

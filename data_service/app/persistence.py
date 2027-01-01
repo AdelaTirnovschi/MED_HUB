@@ -34,10 +34,13 @@ def begin():
         if not db.execute("SELECT pg_try_advisory_lock(774421501)").fetchone()[0]:
             raise Busy
         with db.transaction():
-            db.execute("""UPDATE etl_run SET status='failed',finished_at=now(),error='interrupted'
+            db.execute("""UPDATE etl_run SET status='failed',finished_at=now(),error='interrupted',
+                          report=report || jsonb_build_object('run_id',id,'stage',stage,'status','failed',
+                                                              'error','interrupted')
                           WHERE status='running'""")
             run = uuid4()
-            db.execute("INSERT INTO etl_run(id,status,stage) VALUES (%s,'running','extract')", (run,))
+            db.execute("INSERT INTO etl_run(id,status,stage,report) VALUES (%s,'running','extract',%s)",
+                       (run, Jsonb({"run_id": str(run), "stage": "extract", "status": "running"})))
         return db, run
     except Exception:
         db.close()

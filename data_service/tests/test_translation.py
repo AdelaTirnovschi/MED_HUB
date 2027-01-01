@@ -71,3 +71,15 @@ class TranslationTests(unittest.TestCase):
         for text in ("<2,5-4 mg", ">2,5-4 g", ">2,5-5 mg", ">2,5 mg"):
             self.assertIn("numeric_or_unit_difference", validate(">2.5-4 mg", text).flags)
         self.assertEqual(validate("2.5 mg", "2,5 mg").flags, ("review_quantities",))
+
+    def test_timeout_and_exact_original(self):
+        def timeout(request):
+            raise httpx.ReadTimeout("timeout")
+
+        with patch("app.translation.sleep") as wait:
+            result = translate(self.data, self.cache, self.client(timeout))
+        self.assertEqual(result.report["requests"], 3)
+        self.assertEqual(wait.call_count, 2)
+        self.assertEqual(set(result.report["errors"].values()), {"timeout"})
+        self.assertEqual(result.report["required_characters"], sum(len(t.original) for t in result.texts.values()))
+        self.assertTrue(all(t.translated is None for t in result.texts.values()))

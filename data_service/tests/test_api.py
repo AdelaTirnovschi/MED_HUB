@@ -56,8 +56,10 @@ class ApiTests(unittest.TestCase):
         self.backend.read.return_value = ("running", "match", now, None, None, None, {
             "matching": {"products": 3, "rejected": ["private"]}, "sources": {"ema": {"sha256": "abc"}}})
         self.assertEqual(self.client.get(path, headers=self.headers).json()["status"], "running")
-        self.assertEqual(self.client.get(path + "/report", headers=self.headers).json(),
-                         {"matching": {"products": 3}})
+        response = self.client.get(path + "/report", headers=self.headers).json()
+        self.assertEqual(response["matching"], {"products": 3})
+        self.assertEqual(response["status"], "running")
+        self.assertEqual(response["run_id"], str(self.run_id))
         self.assertEqual(self.client.get(path + "/report").status_code, 401)
         self.assertEqual(self.client.get(self.root + "/bad", headers=self.headers).status_code, 422)
         self.backend.read.side_effect = HTTPException(404, "unknown_run")
@@ -71,3 +73,24 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.get(path, headers=self.headers).json()["status"], "unpublished")
         self.backend.version.return_value = ("v", datetime.now(timezone.utc))
         self.assertEqual(self.client.get(path, headers=self.headers).json()["version"], "v")
+
+    def test_abandoned_report(self):
+        path = self.root + "/" + str(self.run_id)
+        now = datetime.now(timezone.utc)
+        self.backend.read.return_value = ("failed", "load", now, now, None, "interrupted",
+                                          {"status": "running", "result": "candidate_created"})
+        for endpoint in (path, path + "/report"):
+            result = self.client.get(endpoint, headers=self.headers).json()
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(result["error"], "interrupted")
+            self.assertIsNone(result.get("result"))
+
+    def test_background_failure(self):
+        from app.api import Service
+        self.backend.start.return_value = (None, self.run_id)
+        self.backend.execute.side_effect = Service().execute
+        with patch("app.api.pipeline", side_effect=RuntimeError("private")), self.assertLogs("medhub") as logs:
+            res = self.client.post(self.root, headers=self.headers)
+        self.assertEqual(res.status_code, 202)
+        self.assertIn("background_error", logs.output[0])
+        self.assertNotIn("private", logs.output[0])

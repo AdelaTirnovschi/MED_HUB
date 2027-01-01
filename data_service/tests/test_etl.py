@@ -98,7 +98,9 @@ class Pipeline(unittest.TestCase):
             result = pipeline(self.config, "load", (db, uuid4()))
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["extraction"]["ema"]["missing"], {"name": 1})
-        self.assertEqual(result["error"], "ValueError")
+        self.assertEqual(result["error"], "unexpected_error")
+        self.assertEqual(result["stage"], "load")
+        self.assertNotIn("private", str(result))
         self.assertIs(db.transaction.return_value.__exit__.call_args.args[0], ValueError)
         db.close.assert_called_once()
 
@@ -122,6 +124,30 @@ class Pipeline(unittest.TestCase):
             result = pipeline(self.config, "load", (db, uuid4()))
         self.assertEqual(result["status"], "failed")
         self.assertNotIn("result", result)
+
+    def test_connection_lost(self):
+        db = MagicMock()
+        db.execute.side_effect = psycopg.OperationalError("private")
+        with patch("app.pipeline.etl.REPORTS", self.root):
+            report = pipeline(self.config, "load", (db, uuid4()))
+        self.assertEqual(report["database_state"], "unconfirmed")
+        self.assertEqual(report["error"], "database_error")
+        self.assertEqual(report["status"], "failed")
+        self.assertNotIn("private", str(report))
+        db.close.assert_called_once()
+
+    def test_recovery(self):
+        db = MagicMock()
+        with patch("app.persistence.connect", return_value=db):
+            begin()
+        sql = db.execute.call_args_list[1].args[0]
+        self.assertIn("status='failed'", sql)
+        self.assertIn("report=report ||", sql)
+        self.assertIn("'status','failed'", sql)
+        db.execute.return_value.fetchone.return_value = (False,)
+        with patch("app.persistence.connect", return_value=db):
+            self.assertRaises(Busy, begin)
+        db.close.assert_called_once()
 
     @unittest.skipUnless(os.getenv("MEDHUB_TEST_DATABASE_URL"), "PostgreSQL test unavailable")
     def test_postgres(self):

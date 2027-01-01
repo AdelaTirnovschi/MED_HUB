@@ -181,6 +181,7 @@ def translate(knowledge: Knowledge, cache: Path, azure: Azure | None = None) -> 
             fields[selection.rule.id, field] = digest
             texts[digest] = Translation(value)
     cache.parent.mkdir(parents=True, exist_ok=True)
+    required_characters = sum(len(item.original) for item in texts.values())
     with closing(sqlite3.connect(cache)) as db:
         with db:
             db.execute("CREATE TABLE IF NOT EXISTS translations (digest TEXT PRIMARY KEY, payload TEXT)")
@@ -225,7 +226,8 @@ def translate(knowledge: Knowledge, cache: Path, azure: Azure | None = None) -> 
         if not item.translated and azure:
             errors.setdefault(digest, "oversize_or_skipped")
             texts[digest] = replace(item, status="failed")
-    report = dict(distinct=len(texts), hits=stats["hits"], batches=stats["batches"],
+    report = dict(distinct=len(texts), required_characters=required_characters,
+                  hits=stats["hits"], batches=stats["batches"],
                   requests=stats["requests"], characters=stats["characters"],
                   translated=sum(bool(t.translated) for t in texts.values()),
                   missing_fields=stats["missing_fields"], errors=errors,

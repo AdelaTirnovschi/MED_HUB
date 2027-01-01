@@ -37,15 +37,6 @@ class Names:
 
 
 @dataclass(frozen=True)
-class Formulation:
-    form: str
-    long_form: str
-    short_code: str
-    route: str
-    evidence: str
-
-
-@dataclass(frozen=True)
 class Ingredient:
     substance: FestSubstance
     name: EmaSubstanceName
@@ -64,7 +55,14 @@ class Product:
     rows: tuple[int, ...]
     names: tuple[EmaSubstanceName, ...]
     links: tuple[Link, ...]
-    formulation: Formulation
+    fest_ids: tuple[tuple[str, ...], ...]
+    atc_status: str
+    fest_atcs: tuple[str, ...]
+    concentrations: tuple[str, ...] | None
+
+    @property
+    def formulation(self) -> None:
+        return None
 
 
 @dataclass
@@ -135,52 +133,32 @@ def resolve_link(product, strengths, substances, identities):
     return Link(product, tuple(ingredients))
 
 
-def compare(row, names, link, formulation):
-    product = link.product
-    if tuple(i.name.sms_id for i in link.ingredients) != tuple(n.sms_id for n in names):
-        return "composition_unknown"
-    if not formulation or key(row.pharmaceutical_form) != key(formulation.form):
-        return "form_unknown"
-    if (not product.short_form or product.short_form.system != OID + "7448"
-            or product.short_form.value != formulation.short_code
-            or key(product.long_form or "") != key(formulation.long_form)):
-        return "form_conflict"
-    if not product.routes:
-        return "route_unknown"
-    if len(product.routes) != 1 or (product.routes[0].system, product.routes[0].value) != (
-            OID + "7477", formulation.route):
-        return "route_conflict"
-    amounts = (row.concentration or "").split("+")
-    if len(amounts) != len(names):
-        return "concentration_unknown"
+def concentrations(row: AnmdmrMedication, count: int) -> tuple[str, ...] | None:
+    value = row.concentration or ""
+    parts = tuple(re.split(r"[+/]", value))
+    if len(parts) != count:
+        return None
     try:
-        if [mass(v) for v in amounts] != [dose(i.strength) for i in link.ingredients]:
-            return "concentration_conflict"
-    except ValueError as exc:
-        return str(exc)
-    return None
+        for part in parts:
+            mass(part)
+    except ValueError:
+        return None
+    return parts
 
 
-def documented(row: AnmdmrMedication) -> Formulation | None:
-    for brand, dci, atc, amounts in (
-        ("eliquis", "apixabanum", "B01AF02", ("2,5", "5")),
-        ("xarelto", "rivaroxabanum", "B01AF01", ("2,5", "10", "15", "20")),
-        ("jardiance", "empagliflozinum", "A10BK03", ("10", "25")),
-        ("norvir", "ritonavirum", "J05AE03", ("100",)),
-        ("brilique", "ticagrelor", "B01AC24", ("60", "90")),
-    ):
-        for amount in amounts:
-            labels = (brand,) if brand == "brilique" else (f"{brand} {amount} mg", f"{brand} {amount}mg")
-            if (key(row.trade_name) in labels
-                    and key(row.dci) == dci
-                    and row.atc_code == atc and key(row.concentration or "") in
-                    (amount + "mg", amount + " mg")):
-                return Formulation("COMPR. FILM.", "Tablett, filmdrasjert", "53", "53",
-                                   f"EMA EPAR {brand} 2027-01-01 §§2,3,4.2")
-    return None
+def compare_doses(product: Product, link: Link) -> str:
+    if product.concentrations is None:
+        return "unknown"
+    try:
+        expected = {name.sms_id: mass(amount)
+                    for name, amount in zip(product.names, product.concentrations, strict=True)}
+        actual = {item.name.sms_id: dose(item.strength) for item in link.ingredients}
+    except ValueError:
+        return "unknown"
+    return "equal" if expected == actual else "different"
 
 
-def match_catalog(result: ExtractionResult, evidence=documented) -> Catalog:
+def match_catalog(result: ExtractionResult) -> Catalog:
     index = Names(result.ema.records)
     fest = result.fest.records
     meds = fest.branded + fest.generic
@@ -197,15 +175,17 @@ def match_catalog(result: ExtractionResult, evidence=documented) -> Catalog:
             identities[sid] = name
         except ValueError as exc:
             failures[str(exc)].append(sid)
-    by_atc = defaultdict(list)
-    links = defaultdict(list)
+    by_sms = defaultdict(list)
+    for sid, name in sorted(identities.items()):
+        by_sms[name.sms_id].append(sid)
+    links = defaultdict(lambda: defaultdict(list))
     for item in unique(meds).values():
         try:
             if not item.atc or item.atc.system != OID + "7180" or not ATC.fullmatch(item.atc.value):
                 raise ValueError("atc_unknown")
             link = resolve_link(item, strengths, substances, identities)
-            by_atc[item.atc.value].append(link)
-            links[tuple(i.name.sms_id for i in link.ingredients)].append(item.atc.value)
+            ids = tuple(sorted(i.name.sms_id for i in link.ingredients))
+            links[ids][item.atc.value].append(link)
         except ValueError as exc:
             failures[str(exc)].append(item.id)
     conflicts = []
@@ -223,6 +203,11 @@ def match_catalog(result: ExtractionResult, evidence=documented) -> Catalog:
     rejected = defaultdict(list)
     combinations = Counter()
     seen = set()
+    counts = Counter()
+    statuses = Counter()
+    doses = Counter()
+    diagnostics = Counter()
+    variants = Counter((r.cim, r.authorization_package_ref) for r in groups)
     for records in groups.values():
         row = records[0]
         rows = tuple(r.source_row for r in records)
@@ -230,28 +215,39 @@ def match_catalog(result: ExtractionResult, evidence=documented) -> Catalog:
         try:
             if len(by_cim[row.cim]) > 1:
                 raise ValueError("cim_conflict")
-            names = tuple(index.resolve(p, {"Latin", "Romanian", "English"}) for p in components(row.dci))
+            if variants[row.cim, row.authorization_package_ref] > 1:
+                raise ValueError("variant_conflict")
+            parts = components(row.dci)
+            if len(parts) > 1 and key(row.dci) in index.by_name:
+                raise ValueError("ambiguous_composition")
+            names = tuple(index.resolve(p, {"Latin", "Romanian", "English"}) for p in parts)
             ids = tuple(n.sms_id for n in names)
             seen.update(ids)
             if len(set(ids)) != len(ids):
                 raise ValueError("composition_unknown")
-            if not ATC.fullmatch(row.atc_code or ""):
-                raise ValueError("atc_unknown")
-            if row.atc_code not in links[ids]:
-                raise ValueError("atc_conflict" if links[ids] else "composition_unknown")
-            form = evidence(row)
-            choices = []
-            reasons = set()
-            for link in by_atc[row.atc_code]:
-                issue = compare(row, names, link, form)
-                if issue:
-                    reasons.add(issue)
-                else:
-                    choices.append(link)
-            if not choices:
-                raise ValueError(max(reasons, key=lambda x: (x.split("_")[0] in
-                                 ("concentration", "route"), x.startswith("route"), x.startswith("form"), x)))
-            products.append(Product(row, rows, names, tuple(choices), form))
+            counts["ema_complete"] += len(rows)
+            fest_ids = tuple(tuple(by_sms[sms]) for sms in ids)
+            if not all(fest_ids):
+                counts["partial" if any(fest_ids) else "no_fest"] += len(rows)
+                raise ValueError("composition_unknown")
+            counts["fest_complete"] += len(rows)
+            evidence = links.get(tuple(sorted(ids)), {})
+            valid = ATC.fullmatch(row.atc_code or "")
+            choices = tuple(evidence.get(row.atc_code, ())) if valid else ()
+            status = "confirmed" if choices else "different" if valid and evidence else "unknown"
+            statuses[status] += len(rows)
+            amounts = concentrations(row, len(ids))
+            product = Product(row, rows, names, choices, fest_ids, status, tuple(sorted(evidence)), amounts)
+            products.append(product)
+            counts["concentration_unknown"] += amounts is None
+            counts["composition_evidence"] += bool(evidence)
+            if choices:
+                diagnostics["unordered"] += len(rows)
+                diagnostics["unordered_combo"] += len(rows) * combined
+                if any(tuple(i.name.sms_id for i in link.ingredients) == ids for link in choices):
+                    diagnostics["ordered"] += len(rows)
+                    diagnostics["ordered_combo"] += len(rows) * combined
+                doses.update(compare_doses(product, link) for link in choices)
             if combined:
                 combinations["accepted"] += 1
         except ValueError as exc:
@@ -264,6 +260,10 @@ def match_catalog(result: ExtractionResult, evidence=documented) -> Catalog:
                   repeated_cim=total - len({r.cim for r in result.anmdmr.records}),
                   cim_conflicts=[cim for cim, values in sorted(by_cim.items()) if len(values) > 1],
                   resolved_sms=len(seen), eligible_sms=len({n.sms_id for p in products for n in p.names}),
+                  identities=dict(counts), atc_status=dict(statuses), dose_comparisons=dict(doses),
+                  composition_diagnostic=dict(diagnostics), formulation_unknown=len(products),
+                  fest_identities=len({sid for p in products for group in p.fest_ids for sid in group}),
+                  identity_links=sum(len(group) for p in products for group in p.fest_ids),
                   combinations=dict(combinations), products=len(products), accepted_rows=accepted,
                   rejected_rows=total - accepted, coverage=f"{accepted}/{total}",
                   matches=sum(len(p.links) for p in products), conflicts=conflicts,

@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import replace
 
-from app.matching import Formulation, OID, key, match_catalog, mass
+from app.matching import compare_doses, OID, key, match_catalog, mass
 from app.models.extraction import Batch, Diagnostics
 from app.models.fest import (CodedValue, FestCatalog, FestMedication, FestSubstance,
                              FestSubstanceStrength, IngredientRef, Quantity, Wrapper)
@@ -29,15 +29,14 @@ def fixture():
                               (("a", [row]), ("e", names), ("f", fest))))
 
 
-def matched(result):
-    return match_catalog(result, lambda row: Formulation("F", "Tablet", "53", "53", "fixture"))
+matched = match_catalog
 
 
 class Matching(unittest.TestCase):
     def test_variants(self):
         x = fixture()
         row = x.anmdmr.records[0]
-        x.anmdmr.records.extend([replace(row, source_row=3), replace(row, source_row=4, package="p")])
+        x.anmdmr.records.extend([replace(row, source_row=3), replace(row, source_row=4, package="p", authorization_package_ref="ref2")])
         c = matched(x)
         self.assertEqual([p.rows for p in c.products], [(2, 3), (4,)])
         self.assertEqual(c, matched(x))
@@ -49,8 +48,8 @@ class Matching(unittest.TestCase):
     def test_rejections(self):
         for changes, reason in [
             (dict(dci="Alfa salt"), "unknown_name"), (dict(dci="Alfa+Beta"), "composition_unknown"),
-            (dict(dci="Beta"), "composition_unknown"), (dict(concentration="5mg"), "concentration_conflict"),
-            (dict(atc_code="A01AA02"), "atc_conflict"), (dict(pharmaceutical_form="G"), "form_unknown")
+            (dict(dci="Alfa hydrate"), "unknown_name"), (dict(dci="Alfa++Beta"), "composition_unknown"),
+            (dict(dci="Alfa+Alfa"), "composition_unknown"),
         ]:
             x = fixture()
             x.anmdmr.records[0] = replace(x.anmdmr.records[0], **changes)
@@ -64,10 +63,52 @@ class Matching(unittest.TestCase):
         f = x.fest.records
         med = f.branded[0]
         f.branded[0] = replace(med, routes=(replace(med.routes[0], value="8"),))
-        self.assertEqual(matched(x).report["rejected"], {"route_conflict": [2]})
+        self.assertIsNone(matched(x).products[0].formulation)
         f.branded[0] = replace(med, ingredients=(replace(med.ingredients[0], reference="w2"),))
         self.assertIn("missing_fest_reference", matched(x).report["fest_rejections"])
         f.branded[0] = replace(med, ingredients=(IngredientRef("RefVirkestoff", "0", "s"),))
-        self.assertEqual(matched(x).report["rejected"], {"concentration_unknown": [2]})
+        self.assertEqual(matched(x).report["dose_comparisons"], {"unknown": 1})
         f.substances.append(f.substances[0])
         self.assertFalse(matched(x).products)
+
+    def test_identity_without_product(self):
+        x = fixture()
+        row = x.anmdmr.records[0]
+        x.fest.records.branded.clear()
+        x.anmdmr.records[0] = replace(row, concentration="5mg/ml", atc_code=None)
+        p, = matched(x).products
+        self.assertEqual(p.fest_ids, (("s",),))
+        self.assertFalse(p.links)
+        self.assertIsNone(p.concentrations)
+        self.assertEqual(p.atc_status, "unknown")
+
+    def test_atc_and_cim(self):
+        x = fixture()
+        row = x.anmdmr.records[0]
+        x.anmdmr.records[0] = replace(row, atc_code="A01AA02")
+        self.assertEqual(matched(x).products[0].atc_status, "different")
+        x.anmdmr.records.append(replace(row, source_row=3))
+        self.assertEqual(matched(x).report["rejected"], {"cim_conflict": [2, 3]})
+
+    def test_reversed_combination(self):
+        x = fixture()
+        f = x.fest.records
+        sub = f.substances[0]
+        f.substances.append(replace(sub, id="b", wrapper=replace(sub.wrapper, id="wb"),
+                                    name="Beta", english_name="Beta"))
+        strength = f.strengths[0]
+        f.strengths.append(replace(strength, id="qb", wrapper=replace(strength.wrapper, id="wqb"),
+                                   substance_ref="b", strength=Quantity("20", "mg")))
+        med = f.branded[0]
+        f.branded[0] = replace(med, ingredients=(IngredientRef("RefVirkestoffMedStyrke", "0", "qb"),
+                                                replace(med.ingredients[0], sort_order="1")))
+        row = x.anmdmr.records[0]
+        x.anmdmr.records[0] = replace(row, dci="COMBINATII (Alfa+Beta)", concentration="10mg/20mg")
+        p, = matched(x).products
+        self.assertEqual(p.fest_ids, (("s",), ("b",)))
+        self.assertEqual(compare_doses(p, p.links[0]), "equal")
+        x.anmdmr.records[0] = replace(row, dci="Alfa+Beta", concentration="20mg/10mg")
+        p, = matched(x).products
+        self.assertEqual(compare_doses(p, p.links[0]), "different")
+        x.anmdmr.records[0] = row
+        self.assertFalse(matched(x).products[0].links)

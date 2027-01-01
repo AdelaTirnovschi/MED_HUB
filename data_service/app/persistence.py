@@ -68,14 +68,18 @@ def product_rows(version, catalog: Catalog):
         keys.append(key)
         rows["variant"].append((key, row.cim, row.authorization_package_ref, row.package))
         rows["product"].append((version, key, row.atc_code, Jsonb(asdict(row)), list(product.rows),
-                                Jsonb(asdict(product.formulation))))
+                                Jsonb({"formulation": product.formulation, "atc_status": product.atc_status})))
         for i, name in enumerate(product.names):
             names[name.source_record] = name
             rows["composition"].append((version, key, i, name.sms_id, name.source_record))
         for link in product.links:
             rows["fest_product"].append((version, link.product.id, Jsonb(asdict(link.product))))
-            for i, ingredient in enumerate(link.ingredients):
+            positions = {n.sms_id: i for i, n in enumerate(product.names)}
+            for ingredient in link.ingredients:
                 sub, name, strength = ingredient.substance, ingredient.name, ingredient.strength
+                if strength is None:
+                    continue
+                i = positions[name.sms_id]
                 if name.sms_id != product.names[i].sms_id or strength.substance_ref != sub.id:
                     raise ValueError("composition_conflict")
                 names[name.source_record] = name

@@ -151,3 +151,55 @@ Setați MEDHUB_DATABASE_URL în mediu pentru baza de dezvoltare. Executați boot
 `sql/bootstrap.sql` leagă catalog de source_version, product și interaction. Varianta stabilă folosește CIM, referința APP și ambalajul exact. Modificarea acestei combinații creează o identitate nouă. Coliziunile în același import opresc încărcarea. Composition și matching leagă SMS, denumirea sursă, substanța, concentrația și produsul FEST. Grupurile, membrii, hiturile, bibliografia și afișarea păstrează ordinea. Original_text, rule_text, translation și run_translation păstrează versiunile textelor. JSONB servește metadatelor sursă și rapoartelor.
 
 Importul creează sau reutilizează exclusiv versiuni candidate. Publicarea viitoare necesită verificarea integrității, aprobarea de specialitate a catalogului și a traducerilor exacte, apoi schimbarea atomică a versiunii active printr-un proces autorizat separat. Nicio promovare automată. 28 teste trecute, unul omis pentru PostgreSQL indisponibil. Tranzacțiile și concurența reale rămân de verificat.
+
+## Faza 6 · API administrativ
+
+`app/api.py` folosește [FastAPI BackgroundTasks](https://fastapi.tiangolo.com/tutorial/background-tasks/) cu un worker și același orchestrator ca CLI. Configurați în mediu MEDHUB_API_TOKEN și MEDHUB_DATABASE_URL. Folosiți HTTPS sau rețea privată în deployment. Din data_service porniți local serviciul.
+
+```powershell
+..\.venv\Scripts\python.exe -m uvicorn app.api:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+În alt terminal, cu același token în mediu.
+
+```powershell
+$base = 'http://127.0.0.1:8000'
+$headers = @{ Authorization = "Bearer $env:MEDHUB_API_TOKEN" }
+Invoke-RestMethod "$base/health"
+Invoke-RestMethod "$base/ready"
+$job = Invoke-RestMethod "$base/api/v1/imports" -Method Post -Headers $headers
+$url = "$base/api/v1/imports/$($job.run_id)"
+do {
+    Start-Sleep -Seconds 2
+    $state = Invoke-RestMethod $url -Headers $headers
+} while ($state.status -eq 'running')
+$state
+Invoke-RestMethod "$url/report" -Headers $headers
+Invoke-RestMethod "$base/api/v1/catalog/version" -Headers $headers
+```
+
+Health verifică procesul. Ready verifică tokenul, sursele canonice și accesul la tabelele de control. Contractul OpenAPI se află la /openapi.json, cu interfață /docs. Clientul ASP.NET Core trimite POST fără corp sau parametri, reține UUID-ul și interoghează statusul până la succeeded sau failed. Raportul HTTP conține numai metrici selectate. Starea unpublished indică lipsa unei versiuni publicate. Exemple sintetice cu token fictiv.
+
+```http
+POST /api/v1/imports HTTP/1.1
+Authorization: Bearer token-fictiv
+
+HTTP/1.1 202 Accepted
+{"run_id":"00000000-0000-4000-8000-000000000001"}
+
+GET /api/v1/imports/00000000-0000-4000-8000-000000000001/report HTTP/1.1
+Authorization: Bearer token-fictiv
+
+HTTP/1.1 200 OK
+{"status":"succeeded","result":"candidate_created","matching":{"products":2}}
+
+GET /api/v1/catalog/version HTTP/1.1
+Authorization: Bearer token-fictiv
+
+HTTP/1.1 200 OK
+{"status":"unpublished","version":null,"created_at":null}
+```
+
+Erori 400 pentru corp sau query la import, 401 pentru autentificare, 404 pentru execuție necunoscută, 409 pentru import concurent, 422 pentru UUID invalid, 503 pentru dependențe și 500 pentru erori neașteptate. Execuția în fundal nu supraviețuiește întreruperii procesului. Reconcilierea are loc la următorul import. Jurnalul medhub conține identificatori, etape, durate și contoare. Pentru nivel INFO configurați logging în procesul de lansare.
+
+Verificare locală cu TestClient și serviciu simulat, 33 teste trecute, un test PostgreSQL omis. Rularea CLI până la translate a produs 17 rânduri acceptate, 32.975 respinse, 4 reguli și 13 texte fără traducere. Prototip academic, fără validare clinică.

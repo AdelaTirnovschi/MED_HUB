@@ -3,3 +3,6 @@ lxml==6.2.1
 openpyxl==3.1.5
 httpx==0.29.0
 psycopg[binary]==3.3.11
+fastapi==0.170.9
+pydantic==2.14.4
+uvicorn==0.58.0

@@ -1,4 +1,5 @@
 BEGIN;
+
 CREATE TABLE catalog (
     version text PRIMARY KEY,
     contract text NOT NULL,
@@ -7,7 +8,9 @@ CREATE TABLE catalog (
     clinical_review text NOT NULL DEFAULT 'pending' CHECK (clinical_review IN ('pending','approved')),
     CHECK (status <> 'published' OR clinical_review = 'approved')
 );
+
 CREATE UNIQUE INDEX one_published ON catalog(status) WHERE status = 'published';
+
 CREATE TABLE source_version (
     version text REFERENCES catalog,
     source text,
@@ -16,6 +19,7 @@ CREATE TABLE source_version (
     declared jsonb NOT NULL,
     PRIMARY KEY (version,source)
 );
+
 CREATE TABLE etl_run (
     id uuid PRIMARY KEY,
     status text NOT NULL CHECK (status IN ('running','succeeded','failed')),
@@ -27,13 +31,16 @@ CREATE TABLE etl_run (
     error text,
     CHECK ((status = 'running') = (finished_at IS NULL))
 );
+
 CREATE TABLE variant (
     id text PRIMARY KEY,
     cim text NOT NULL,
     app_ref text,
     UNIQUE NULLS NOT DISTINCT (cim,app_ref)
 );
+
 CREATE INDEX variant_cim ON variant(cim);
+
 CREATE TABLE product (
     version text REFERENCES catalog,
     id text REFERENCES variant,
@@ -44,10 +51,13 @@ CREATE TABLE product (
     evidence jsonb NOT NULL,
     PRIMARY KEY (version,id)
 );
+
 CREATE INDEX product_atc ON product(version,atc);
+
 CREATE TABLE substance (
     sms text PRIMARY KEY
 );
+
 CREATE TABLE sms_name (
     version text REFERENCES catalog,
     position integer,
@@ -56,7 +66,9 @@ CREATE TABLE sms_name (
     PRIMARY KEY (version,position),
     UNIQUE (version,position,sms)
 );
+
 CREATE INDEX names_sms ON sms_name(sms);
+
 CREATE TABLE composition (
     version text,
     product text,
@@ -67,9 +79,11 @@ CREATE TABLE composition (
     UNIQUE (version,product,sms),
     UNIQUE (version,product,position,sms),
     FOREIGN KEY (version,product) REFERENCES product,
-    FOREIGN KEY (version,name_position,sms) REFERENCES sms_name
+    FOREIGN KEY (version,name_position,sms) REFERENCES sms_name(version,position,sms)
 );
+
 CREATE INDEX composition_sms ON composition(sms);
+
 CREATE TABLE fest_substance (
     version text REFERENCES catalog,
     id text,
@@ -78,8 +92,9 @@ CREATE TABLE fest_substance (
     source jsonb NOT NULL,
     PRIMARY KEY (version,id),
     UNIQUE (version,id,sms),
-    FOREIGN KEY (version,name_position,sms) REFERENCES sms_name
+    FOREIGN KEY (version,name_position,sms) REFERENCES sms_name(version,position,sms)
 );
+
 CREATE TABLE fest_strength (
     version text,
     id text,
@@ -89,12 +104,14 @@ CREATE TABLE fest_strength (
     UNIQUE (version,id,substance),
     FOREIGN KEY (version,substance) REFERENCES fest_substance
 );
+
 CREATE TABLE fest_product (
     version text REFERENCES catalog,
     id text,
     source jsonb NOT NULL,
     PRIMARY KEY (version,id)
 );
+
 CREATE TABLE matching (
     version text,
     product text,
@@ -110,7 +127,9 @@ CREATE TABLE matching (
     FOREIGN KEY (version,substance,sms) REFERENCES fest_substance(version,id,sms),
     FOREIGN KEY (version,strength,substance) REFERENCES fest_strength(version,id,substance)
 );
+
 CREATE INDEX matching_fest ON matching(fest_product);
+
 CREATE TABLE interaction (
     version text REFERENCES catalog,
     id text,
@@ -119,6 +138,7 @@ CREATE TABLE interaction (
     source jsonb NOT NULL,
     PRIMARY KEY (version,id)
 );
+
 CREATE TABLE interaction_group (
     version text,
     rule text,
@@ -127,6 +147,7 @@ CREATE TABLE interaction_group (
     PRIMARY KEY (version,rule,position),
     FOREIGN KEY (version,rule) REFERENCES interaction
 );
+
 CREATE TABLE interaction_member (
     version text,
     rule text,
@@ -141,8 +162,10 @@ CREATE TABLE interaction_member (
     PRIMARY KEY (version,rule,group_position,position),
     FOREIGN KEY (version,rule,group_position) REFERENCES interaction_group
 );
+
 CREATE INDEX member_atc ON interaction_member(version,atc);
 CREATE INDEX member_substance ON interaction_member(version,substance_ref);
+
 CREATE TABLE atc_hit (
     version text,
     selector text,
@@ -150,7 +173,9 @@ CREATE TABLE atc_hit (
     PRIMARY KEY (version,selector,product),
     FOREIGN KEY (version,product) REFERENCES product
 );
+
 CREATE INDEX hit_product ON atc_hit(version,product);
+
 CREATE VIEW member_hit AS
 SELECT m.version,m.rule,m.group_position,m.position AS member_position,h.product,
        NULL::integer AS ingredient, 'atc' AS scope
@@ -162,6 +187,7 @@ FROM interaction_member m
 JOIN fest_substance s ON s.version=m.version AND s.id=m.substance_ref
 JOIN composition c ON c.version=s.version AND c.sms=s.sms
 WHERE m.resolved;
+
 CREATE TABLE bibliography (
     version text,
     rule text,
@@ -171,6 +197,7 @@ CREATE TABLE bibliography (
     PRIMARY KEY (version,rule,position),
     FOREIGN KEY (version,rule) REFERENCES interaction
 );
+
 CREATE TABLE display_rule (
     version text,
     rule text,
@@ -179,6 +206,7 @@ CREATE TABLE display_rule (
     PRIMARY KEY (version,rule,position),
     FOREIGN KEY (version,rule) REFERENCES interaction
 );
+
 CREATE TABLE not_evaluated (
     version text REFERENCES catalog,
     wrapper text,
@@ -186,11 +214,13 @@ CREATE TABLE not_evaluated (
     source jsonb NOT NULL,
     PRIMARY KEY (version,wrapper)
 );
+
 CREATE TABLE original_text (
     digest text PRIMARY KEY,
     contract text NOT NULL,
     original text NOT NULL
 );
+
 CREATE TABLE rule_text (
     version text,
     rule text,
@@ -199,6 +229,7 @@ CREATE TABLE rule_text (
     PRIMARY KEY (version,rule,field),
     FOREIGN KEY (version,rule) REFERENCES interaction
 );
+
 CREATE TABLE translation (
     digest text REFERENCES original_text,
     revision text,
@@ -213,6 +244,7 @@ CREATE TABLE translation (
         (reviewer IS NOT NULL AND reviewed_at IS NOT NULL AND reviewed_version IS NOT NULL AND reviewed_version = digest)),
     PRIMARY KEY (digest,revision)
 );
+
 CREATE TABLE run_translation (
     run uuid REFERENCES etl_run,
     digest text,
@@ -220,4 +252,5 @@ CREATE TABLE run_translation (
     PRIMARY KEY (run,digest),
     FOREIGN KEY (digest,revision) REFERENCES translation
 );
+
 COMMIT;

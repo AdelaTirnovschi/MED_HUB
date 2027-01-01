@@ -132,20 +132,17 @@ def resolve_link(product, strengths, substances, identities):
 
 
 def concentrations(row: AnmdmrMedication, count: int) -> tuple[str, ...] | None:
-    value = row.concentration or ""
-    parts = tuple(re.split(r"[+/]", value))
-    if len(parts) != count:
+    if count != 1 or row.concentration is None:
         return None
     try:
-        for part in parts:
-            mass(part)
+        mass(row.concentration)
     except ValueError:
         return None
-    return parts
+    return (row.concentration,)
 
 
 def compare_doses(product: Product, link: Link) -> str:
-    if product.concentrations is None:
+    if len(product.names) != 1 or product.concentrations is None:
         return "unknown"
     try:
         expected = {name.sms_id: mass(amount)

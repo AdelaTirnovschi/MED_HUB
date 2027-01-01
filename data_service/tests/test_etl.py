@@ -92,10 +92,16 @@ class Pipeline(unittest.TestCase):
         db = MagicMock()
         data = fixture()
         data.ema.diagnostics.missing["name"] += 1
+        message = "private password=secret-value\nforged log entry"
         with (patch("app.pipeline.etl.REPORTS", self.root),
               patch("app.pipeline.etl.run_extraction", return_value=data),
-              patch("app.pipeline.etl.load", side_effect=ValueError("private"))):
+              patch("app.pipeline.etl.load", side_effect=ValueError(message)),
+              self.assertLogs("medhub", level="ERROR") as logs):
             result = pipeline(self.config, "load", (db, uuid4()))
+        self.assertIn("stage=load error=unexpected_error", logs.output[0])
+        self.assertNotIn("secret-value", str(logs.output))
+        self.assertNotIn("forged log entry", str(logs.output))
+        self.assertTrue(all(record.exc_info is None for record in logs.records))
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["extraction"]["ema"]["missing"], {"name": 1})
         self.assertEqual(result["error"], "unexpected_error")
@@ -148,6 +154,38 @@ class Pipeline(unittest.TestCase):
         with patch("app.persistence.connect", return_value=db):
             self.assertRaises(Busy, begin)
         db.close.assert_called_once()
+
+    @unittest.skipUnless(os.getenv("MEDHUB_TEST_DATABASE_URL"), "PostgreSQL test unavailable")
+    def test_postgres_member_hit(self):
+        catalog, fest = knowledge()
+        combo = catalog.products[1]
+        catalog.products.append(replace(combo, source=replace(combo.source, cim="other", atc_code=None),
+                                        links=(), atc_status="unknown"))
+        rule = fest.interactions[0]
+        group = rule.groups[0]
+        missing = replace(group.members[0], atc=replace(group.members[0].atc, value="A01AA02"))
+        fest.interactions[0] = replace(rule, groups=(replace(group, members=group.members + (missing,)),
+                                                     rule.groups[1]))
+        rules = process(catalog, fest)
+        translations = translate(rules, self.root / "member_cache")
+        expected = []
+        for selected in rules.rules:
+            for g, group in enumerate(selected.groups):
+                for m, hits in enumerate(group):
+                    member = selected.rule.groups[g].members[m]
+                    scope = "atc" if member.atc else "direct"
+                    for hit in hits:
+                        product = catalog.products[hit.product]
+                        expected.append((selected.rule.id, g, m, variant_id(product.source), hit.ingredient, scope))
+        self.assertTrue(expected)
+        version, run = uuid4().hex, uuid4()
+        with psycopg.connect(os.environ["MEDHUB_TEST_DATABASE_URL"], autocommit=True) as db:
+            with db.transaction(force_rollback=True):
+                db.execute("INSERT INTO etl_run(id,status,stage) VALUES (%s,'running','load')", (run,))
+                load(db, run, version, CONTRACT, self.sources, catalog, rules, translations)
+                actual = db.execute("""SELECT rule,group_position,member_position,product,ingredient,scope
+                                       FROM member_hit WHERE version=%s""", (version,)).fetchall()
+                self.assertCountEqual(actual, expected)
 
     @unittest.skipUnless(os.getenv("MEDHUB_TEST_DATABASE_URL"), "PostgreSQL test unavailable")
     def test_postgres(self):

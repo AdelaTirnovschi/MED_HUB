@@ -125,9 +125,22 @@ class Matching(unittest.TestCase):
         x.anmdmr.records[0] = replace(row, dci="COMBINATII (Alfa+Beta)", concentration="10mg/20mg")
         p, = matched(x).products
         self.assertEqual(p.fest_ids, (("s",), ("b",)))
-        self.assertEqual(compare_doses(p, p.links[0]), "equal")
-        x.anmdmr.records[0] = replace(row, dci="Alfa+Beta", concentration="20mg/10mg")
-        p, = matched(x).products
-        self.assertEqual(compare_doses(p, p.links[0]), "different")
+        self.assertEqual([i.name.sms_id for i in p.links[0].ingredients], ["b", "a"])
+        for value in ("10mg/20mg", "20mg/10mg", "10mg+20mg", "10mg/ml+20mg/ml"):
+            with self.subTest(value=value):
+                x.anmdmr.records[0] = replace(row, dci="Alfa+Beta", concentration=value)
+                p, = matched(x).products
+                self.assertEqual(p.source.concentration, value)
+                self.assertIsNone(p.concentrations)
+                self.assertEqual(compare_doses(p, p.links[0]), "unknown")
+        self.assertEqual(compare_doses(replace(p, concentrations=("10mg", "20mg")), p.links[0]), "unknown")
         x.anmdmr.records[0] = row
         self.assertFalse(matched(x).products[0].links)
+
+    def test_single_ingredient_dose(self):
+        x = fixture()
+        p, = matched(x).products
+        self.assertEqual(compare_doses(p, p.links[0]), "equal")
+        x.anmdmr.records[0] = replace(p.source, concentration="20mg")
+        p, = matched(x).products
+        self.assertEqual(compare_doses(p, p.links[0]), "different")

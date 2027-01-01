@@ -20,7 +20,7 @@ from ..translation import Azure, translate
 from .orchestrator import run_extraction
 
 REPORTS = Path(__file__).resolve().parents[2] / "reports"
-CONTRACT = "medhub-v2"
+CONTRACT = "medhub-v3"
 logger = logging.getLogger("medhub")
 
 
@@ -116,7 +116,7 @@ def pipeline(config: ExtractionConfig, stage: str, job=None):
         error = "interrupted" if isinstance(exc, KeyboardInterrupt) else error_code(exc, report["stage"])
         report.update(status="failed", error=error, elapsed_seconds=round(monotonic() - start, 3))
         if error == "unexpected_error":
-            logger.exception("run=%s stage=%s", run, report["stage"])
+            logger.error("run=%s stage=%s error=%s", run, report["stage"], error)
         if db:
             try:
                 updated = db.execute("""UPDATE etl_run SET status='failed',finished_at=now(),report=%s,error=%s

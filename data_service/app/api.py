@@ -143,7 +143,7 @@ def status(run_id: UUID, backend: Backend) -> Status:
 @app.get("/api/v1/imports/{run_id}/report", dependencies=protected)
 def report(run_id: UUID, backend: Backend) -> dict:
     state, stage, _, _, version, error, data = backend.read(run_id)
-    result = {key: data[key] for key in ("version", "result", "elapsed_seconds", "failed_sources")
+    result = {key: data[key] for key in ("version", "contract", "result", "elapsed_seconds", "failed_sources")
               if key in data}
     result.update(run_id=str(run_id), status=state, stage=stage, error=error)
     if version:

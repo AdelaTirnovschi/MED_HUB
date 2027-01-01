@@ -1,4 +1,6 @@
-# MedHub · Extracția locală, faza 1
+# MedHub · Pipeline ETL și API administrativ
+
+## Faza 1 · Extracția locală
 
 Modulul citește cele trei fișiere originale și întoarce în memorie un rezultat tipizat, cu poziții în sursă și diagnostice. CLI-ul afișează un sumar. Sintaxa `class Batch[T]` necesită Python 3.12 sau ulterior. Modulul a fost verificat cu Python 3.15.2 din `.venv` de la rădăcina Git. Dependențele directe sunt openpyxl pentru Excel și lxml pentru FEST. Fișierul `requirements.txt` fixează și versiunea et_xmlfile, cerută de openpyxl. Parserul EMA folosește modulul standard `csv`.
 
@@ -86,14 +88,14 @@ FEST conține 118.260.199 octeți XML și cu 36 mai puține wrappere relevante. 
 
 Verificarea independentă a recitit sursele și a comparat toate câmpurile selectate cu obiectele accesibile prin orchestrator, în ordinea sursei. Pentru XML s-a folosit și parserul separat `xml.etree.ElementTree`. Au fost verificate inclusiv CIM-ul repetat de la rândurile Excel 835 și 836, denumirea alternativă de la recordul CSV 2, un produs cu două rute și două referințe și o regulă cu grupuri de 1 și 16 membri. SHA-256 a fost folosit înainte și după extracție pentru verificarea integrității celor trei fișiere.
 
-## Schiță relațională pentru catalogul viitor
+## Relațiile catalogului
 
-Tabelele de mai jos descriu o propunere pentru schema catalogului. Fiecare cheie internă este separată de identificatorul original. Versiunea, sursa și poziția permit întoarcerea la înregistrarea care a justificat o asociere.
+Tabelul descrie relațiile principale ale catalogului. Fiecare cheie internă este separată de identificatorul original. Versiunea, sursa și poziția permit întoarcerea la înregistrarea care a justificat o asociere.
 
 | Relație | Ce păstrează |
 |---|---|
 | Sursă 1–N versiuni de catalog 1–N înregistrări | Numele fișierului, data declarată, foaia sau membrul XML și poziția fiecărui rând, record sau wrapper. |
-| Versiune ANMDMR 1–N medicamente și variante | Cheie internă per rând, CIM original, DCI, ambalaj și referință APP. Un CIM poate apărea pe mai multe rânduri. |
+| Versiune ANMDMR 1–N medicamente și variante | Cheie stabilă per variantă, poziții sursă, CIM original, DCI, ambalaj și referință APP. Un CIM poate apărea pe mai multe rânduri. |
 | Substanță standardizată 1–N identități de sursă 1–N denumiri | Identități EMA/FEST versionate, nume, limbă, flag preferat și proveniență. O asociere între surse va necesita o decizie trasabilă. |
 | Produs N–M substanță, prin compoziție | Poziția declarată, tipul referinței, ID-ul FEST, concentrația și unitățile sursă. Legăturile la marcă și ambalaj păstrează tipul și ordinea. |
 | Regulă FEST 1–2 grupuri ordonate 1–N membri | ID de regulă, relevanță, dovezi și texte originale. Fiecare membru păstrează fie codul ATC, fie referința directă și numele declarat. |
@@ -101,9 +103,11 @@ Tabelele de mai jos descriu o propunere pentru schema catalogului. Fiecare cheie
 | Versiune FEST 1–N intrări neevaluate | Wrapper, dată, status și ATC. Colecție independentă de reguli. |
 | Text sursă versionat 1–N traduceri revizuite | Limba țintă, versiunea traducerii, statutul revizuirii și legătura la original. |
 
-Migrările viitoare aparțin EF Core. Python va popula numai schema catalogului. Faza 2 va trata normalizarea și matching-ul. Reutilizarea și distribuția datelor presupun verificarea licențelor, iar folosirea clinică presupune validare farmacologică.
+Migrările viitoare aparțin EF Core. Python populează schema catalogului. Reutilizarea și distribuția datelor presupun verificarea licențelor, iar folosirea clinică presupune validare farmacologică.
 
 ## Faza 2 · Corelare deterministă
+
+Surse pentru identitate și nomenclatură [EMA SPOR](https://spor.ema.europa.eu/) și [ANMDMR](https://nomenclator.anm.ro/medicamente).
 
 `app/matching.py` aplică NFC, spații și litere mici. Indexul SMS păstrează toate denumirile și verifică unicitatea identității pentru Human use / Current. DCI folosește Latin, Romanian sau English. FEST folosește NavnEngelsk și verifică eventualele contradicții cu Navn. Referințele se rezolvă prin ID interior, cu verificarea tipului. Relațiile între substanțe rămân brute. Compoziția se compară integral după SMS, independent de ordinea surselor. Pozițiile DCI și concentrațiile rămân aliniate. Masa în mg se compară exact pentru g, mg și µg, cu operator L din 7445, fără numitor sau variante. Rândurile identice păstrează toate pozițiile. CIM cu formulări contradictorii intră în raportul de conflicte.
 
@@ -217,4 +221,14 @@ HTTP/1.1 200 OK
 
 Erori 400 pentru corp sau query la import, 401 pentru autentificare, 404 pentru execuție necunoscută, 409 pentru import concurent, 422 pentru UUID invalid, 503 pentru dependențe și 500 pentru erori neașteptate. Execuția în fundal nu supraviețuiește întreruperii procesului. Reconcilierea are loc la următorul import. Jurnalul medhub conține identificatori, etape, durate și contoare. Pentru nivel INFO configurați logging în procesul de lansare.
 
-Verificare locală cu TestClient și serviciu simulat, 48 teste trecute, un test PostgreSQL omis. Rularea CLI până la translate a produs 24.549 rânduri acceptate, 8.443 respinse, 3.032 reguli și 5.699 texte distincte cu 1.122.512 caractere. Toate traducerile sunt absente, fără cereri Azure. Prototip academic, fără validare clinică.
+Verificare locală cu TestClient și serviciu simulat, 49 teste trecute, un test PostgreSQL omis. Rularea CLI până la translate a produs 24.549 rânduri acceptate, 8.443 respinse, 3.032 reguli și 5.699 texte distincte cu 1.122.512 caractere. Toate traducerile sunt absente, fără cereri Azure. Prototip academic, fără validare clinică.
+
+## Audit înainte și după
+
+Datele din decembrie 2026 au rămas identice la verificarea SHA-256. Versiunea medhub-v1 selecta 17 produse, 4 SMS, 77 legături de produs, 4 reguli și 13 texte. Medhub-v2 identifică 24.549 variante, 869 SMS, 872 obiecte FEST, 28.848 legături de identitate și 357.843 legături suplimentare de produs. Cele 383.194 legături pe poziții de ingredient includ 132 fără concentrație FEST. Sunt 39.712 relații ATC–produs distincte. Fără echivalență de formulare demonstrată, toate produsele păstrează starea necunoscută pentru formulare.
+
+Din 32.992 rânduri distincte, 7.449 au nume necunoscute, 874 au compoziție neconfirmată și 120 au conflicte CIM. Dintre cele 24.564 identități EMA complete, 14 nu au corespondent FEST și una are corespondent parțial. ATC este confirmat pentru 21.217 produse, diferit pentru 393 și necunoscut pentru 2.939. Raportul păstrează separat comparațiile de doză. Testele istorice care impuneau echivalența au fost înlocuite cu verificări explicite de identitate, context și aliniere a dozelor.
+
+Exemple verificate în Excel, CSV și XML. Rândul 31, ABATIXENT, folosește înregistrările 80031 și 80021 pentru SMS 100000091294 și FEST ID_A6D5CEF8-C3A9-47AB-8A27-3F15638066FA. Rândul 14344 folosește SMS 100000092610 și 100000091629, înregistrările 94791 și 83636. Obiectele FEST ID_4F821786-24A5-420D-8C03-BA97CC67E222 și ID_4A5A0004-7069-4408-9248-0621DD4FB602 apar în ordine inversă în produsul norvegian. Rândul 29 are nume nerezolvat, 524 are DCI generic COMBINATII, 835–836 au coduri contradictorii. Rândul 4153 păstrează identitatea cu ATC absent.
+
+Raportul local pentru rularea 8157f30f-67ce-4c71-999b-fe495d8044e5 a ocupat 353.503 octeți și a necesitat 73,326 s până la traducere, fără cereri externe. Durata depinde de mediu. Testele cu mock verifică contractele de lot, erori și reîncercări, revizii, SQL parametrizat, rollback și recuperare. Integrarea reală PostgreSQL și Azure rămâne de verificat.

@@ -82,6 +82,17 @@ class Matching(unittest.TestCase):
         self.assertIsNone(p.concentrations)
         self.assertEqual(p.atc_status, "unknown")
 
+    def test_conflicting_wrapper_and_ambiguous_delimiter(self):
+        x = fixture()
+        f = x.fest.records
+        f.substances.append(replace(f.substances[0], id="other"))
+        self.assertFalse(matched(x).products)
+        self.assertIn("w", matched(x).report["conflicts"])
+        x = fixture()
+        x.ema.records.append(replace(x.ema.records[0], source_record=4, name="Alfa+Beta", sms_id="c"))
+        x.anmdmr.records[0] = replace(x.anmdmr.records[0], dci="Alfa+Beta")
+        self.assertEqual(matched(x).report["rejected"], {"ambiguous_composition": [2]})
+
     def test_atc_and_cim(self):
         x = fixture()
         row = x.anmdmr.records[0]

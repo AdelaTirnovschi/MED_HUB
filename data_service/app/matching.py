@@ -60,9 +60,7 @@ class Product:
     fest_atcs: tuple[str, ...]
     concentrations: tuple[str, ...] | None
 
-    @property
-    def formulation(self) -> None:
-        return None
+    formulation: str | None = None
 
 
 @dataclass
@@ -162,8 +160,9 @@ def match_catalog(result: ExtractionResult) -> Catalog:
     index = Names(result.ema.records)
     fest = result.fest.records
     meds = fest.branded + fest.generic
-    substances = unique(fest.substances)
-    strengths = unique(fest.strengths)
+    wrappers = Counter(i.wrapper.id for i in (*meds, *fest.substances, *fest.strengths))
+    substances = {sid: s for sid, s in unique(fest.substances).items() if wrappers[s.wrapper.id] == 1}
+    strengths = {sid: s for sid, s in unique(fest.strengths).items() if wrappers[s.wrapper.id] == 1}
     identities = {}
     failures = defaultdict(list)
     for sid, sub in substances.items():
@@ -181,6 +180,8 @@ def match_catalog(result: ExtractionResult) -> Catalog:
     links = defaultdict(lambda: defaultdict(list))
     for item in unique(meds).values():
         try:
+            if wrappers[item.wrapper.id] != 1:
+                raise ValueError("conflicting_source_ids")
             if not item.atc or item.atc.system != OID + "7180" or not ATC.fullmatch(item.atc.value):
                 raise ValueError("atc_unknown")
             link = resolve_link(item, strengths, substances, identities)
@@ -191,7 +192,6 @@ def match_catalog(result: ExtractionResult) -> Catalog:
     conflicts = []
     for group in (fest.substances, fest.strengths, meds):
         conflicts.extend(k for k, n in Counter(i.id for i in group).items() if n > 1)
-    wrappers = Counter(i.wrapper.id for i in (*meds, *fest.substances, *fest.strengths))
     conflicts.extend(k for k, n in wrappers.items() if n > 1)
     groups = defaultdict(list)
     for row in result.anmdmr.records:
@@ -218,13 +218,16 @@ def match_catalog(result: ExtractionResult) -> Catalog:
             if variants[row.cim, row.authorization_package_ref] > 1:
                 raise ValueError("variant_conflict")
             parts = components(row.dci)
-            if len(parts) > 1 and key(row.dci) in index.by_name:
-                raise ValueError("ambiguous_composition")
+            if len(parts) > 1:
+                for start in range(len(parts)):
+                    for end in range(start + 2, len(parts) + 1):
+                        if key("+".join(parts[start:end])) in index.by_name:
+                            raise ValueError("ambiguous_composition")
             names = tuple(index.resolve(p, {"Latin", "Romanian", "English"}) for p in parts)
             ids = tuple(n.sms_id for n in names)
-            seen.update(ids)
             if len(set(ids)) != len(ids):
                 raise ValueError("composition_unknown")
+            seen.update(ids)
             counts["ema_complete"] += len(rows)
             fest_ids = tuple(tuple(by_sms[sms]) for sms in ids)
             if not all(fest_ids):

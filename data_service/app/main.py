@@ -27,7 +27,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             report = pipeline(config, args.stage)
         except (Busy, Unavailable, psycopg.Error, OSError) as exc:
-            print(type(exc).__name__, file=sys.stderr)
+            code = "import_in_progress" if isinstance(exc, Busy) else "database_unavailable"
+            print("load", code, file=sys.stderr)
             return 2
         print(report["run_id"], report["status"], report.get("version"), report.get("result", report.get("error")))
         if "matching" in report:

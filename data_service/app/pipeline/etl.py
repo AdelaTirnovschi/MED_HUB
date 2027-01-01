@@ -3,19 +3,18 @@ from hashlib import file_digest
 import json
 import logging
 from pathlib import Path
+import sqlite3
 from time import monotonic
 from uuid import uuid4
 
 import httpx
 import psycopg
-import sqlite3
-
-from ..models.extraction import ExtractionError
 from psycopg.types.json import Jsonb
 
 from ..config import ExtractionConfig
 from ..interactions import process
 from ..matching import match_catalog
+from ..models.extraction import ExtractionError
 from ..persistence import begin, digest, load
 from ..translation import Azure, translate
 from .orchestrator import run_extraction
@@ -66,7 +65,12 @@ def pipeline(config: ExtractionConfig, stage: str, job=None):
 
     try:
         progress("extract")
-        hashes = fingerprints(config)
+        try:
+            hashes = fingerprints(config)
+        except OSError as exc:
+            report["failed_sources"] = [name for name, path in asdict(config).items()
+                                        if str(path) == exc.filename]
+            raise
         result = run_extraction(config)
         batches = {"anmdmr": result.anmdmr, "ema": result.ema, "fest": result.fest}
         sources = {k: dict(filename=b.filename, sha256=hashes[k], declared=[b.member, b.versions])
@@ -80,6 +84,7 @@ def pipeline(config: ExtractionConfig, stage: str, job=None):
             raise ValueError("incomplete_extraction")
         version = digest([CONTRACT, hashes])
         report["version"] = version
+        report["contract"] = CONTRACT
         progress("match")
         catalog = match_catalog(result)
         report["matching"] = catalog.report

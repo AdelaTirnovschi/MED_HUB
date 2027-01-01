@@ -36,7 +36,7 @@ Implementarea unui algoritm determinist pentru stabilirea corespondențelor dint
 - Normalizarea reprezentării textuale a datelor, fără modificarea semnificației farmacologice.
 - Construirea unor structuri eficiente de căutare pe baza identificatorilor EMA și a denumirilor oficiale ale substanțelor.
 - Corelarea substanțelor din ANMDMR și FEST prin intermediul registrului EMA.
-- Verificarea concordanței codurilor ATC, a compoziției, a formelor farmaceutice și a căilor de administrare.
+- Verificarea identității complete a compoziției și raportarea separată a dovezilor privind ATC, forma și calea de administrare. Echivalența cu un produs FEST este o dovadă suplimentară opțională.
 - Identificarea și excluderea corespondențelor ambigue, contradictorii sau insuficient documentate.
 - Eliminarea înregistrărilor duplicate, fără pierderea informațiilor despre produsele și formulările distincte.
 - Generarea unui raport statistic privind corespondențele identificate, înregistrările respinse și motivele excluderii acestora.
@@ -50,7 +50,7 @@ Algoritmul nu va utiliza tehnici de fuzzy matching, asocieri probabilistice sau 
 Procesarea bazei de cunoștințe FEST și asocierea regulilor de interacțiune cu substanțele și medicamentele identificate în etapa precedentă.
 
 - Extragerea regulilor de interacțiune și a grupurilor de substanțe asociate acestora.
-- Rezolvarea referințelor directe către substanțe și interpretarea codurilor ATC ierarhice, conform specificațiilor FEST.
+- Rezolvarea referințelor directe către substanțe și interpretarea codurilor ATC ierarhice la nivelul produsului românesc, conform specificațiilor FEST. Aplicabilitatea clinică rămâne dependentă de context.
 - Identificarea regulilor relevante pentru catalogul medicamentos integrat.
 - Păstrarea structurii originale a grupurilor de substanțe.
 - Extragerea clasificărilor interacțiunilor, mecanismelor farmacologice, consecințelor clinice, recomandărilor de gestionare, criteriilor situaționale și referințelor bibliografice.
@@ -82,7 +82,7 @@ Traducerile generate automat vor fi diferențiate explicit de cele verificate ș
 
 Implementarea componentei responsabile de stocarea și actualizarea catalogului farmacologic integrat în PostgreSQL, precum și coordonarea etapelor pipeline-ului ETL.
 
-- Stocarea medicamentelor, substanțelor active, regulilor de interacțiune, grupurilor de substanțe, traducerilor și referințelor bibliografice.
+- Stocarea variantelor ANMDMR, identităților EMA și FEST, legăturilor opționale de produs, selectorilor, regulilor, traducerilor și referințelor bibliografice în schema versionată.
 - Respectarea constrângerilor de unicitate și integritate referențială.
 - Implementarea importurilor tranzacționale pentru prevenirea stărilor inconsistente ale bazei de date.
 - Asigurarea posibilității executării repetate a pipeline-ului fără introducerea înregistrărilor duplicate.

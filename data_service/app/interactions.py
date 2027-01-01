@@ -12,8 +12,7 @@ ATC = re.compile(r"[ABCDGHJLMNPRSV](?:[0-9]{2}(?:[A-Z](?:[A-Z](?:[0-9]{2})?)?)?)
 @dataclass(frozen=True)
 class Hit:
     product: int
-    ingredient: int
-    sms: str
+    ingredient: int | None = None
 
 
 @dataclass(frozen=True)
@@ -22,6 +21,7 @@ class Selection:
     groups: tuple[tuple[tuple[Hit, ...], ...], ...]
     status: str
     unresolved: tuple[tuple[int, int], ...]
+    context: str = "unknown"
 
 
 @dataclass
@@ -30,37 +30,58 @@ class Knowledge:
     not_evaluated: list[FestNotEvaluated]
     report: dict
 
-    def lookup(self, first: str, second: str) -> list[Selection]:
+    def lookup(self, first: int, second: int) -> list[Selection]:
+        if not isinstance(first, int) or not isinstance(second, int):
+            raise TypeError("product_indices_required")
         if first == second:
             return []
         return [s for s in self.rules if any(
-            a.sms == first and b.sms == second or a.sms == second and b.sms == first
-            for left in s.groups[0] for right in s.groups[1] for a in left for b in right)]
+            contains(s.groups[0], a) and contains(s.groups[1], b)
+            for a, b in ((first, second), (second, first)))]
 
 
-def resolve(member: InteractionMember, catalog: Catalog, atc, sms):
+def contains(group, product):
+    return any(hit.product == product for members in group for hit in members)
+
+
+def resolve(member: InteractionMember, catalog: Catalog, atc, direct):
     if member.atc and not member.substance_ref:
         code = member.atc
         if code.system == OID + "7180" and ATC.fullmatch(code.value):
-            return tuple(atc.get(code.value, ()))
+            return atc.get(code.value, ())
     if member.substance_ref and not member.atc:
-        name = catalog.identities.get(member.substance_ref)
-        if name:
-            return tuple(sms.get(name.sms_id, ()))
+        if member.substance_ref in catalog.identities:
+            return direct.get(member.substance_ref, ())
     return None
 
 
 def process(catalog: Catalog, fest: FestCatalog) -> Knowledge:
     atc = defaultdict(list)
-    sms = defaultdict(list)
+    direct = defaultdict(list)
     for p, product in enumerate(catalog.products):
-        for i, name in enumerate(product.names):
-            hit = Hit(p, i, name.sms_id)
-            sms[name.sms_id].append(hit)
+        if product.atc_status == "confirmed":
+            hit = Hit(p)
             for length in LEVELS:
                 atc[product.source.atc_code[:length]].append(hit)
+        for i, ids in enumerate(product.fest_ids):
+            for sid in ids:
+                direct[sid].append(Hit(p, i))
+    atc = {code: tuple(hits) for code, hits in atc.items()}
+    direct = {sid: tuple(hits) for sid, hits in direct.items()}
+    scope = {}
+    for hits in (*atc.values(), *direct.values()):
+        products = {h.product for h in hits}
+        substances = set()
+        for h in hits:
+            names = catalog.products[h.product].names
+            if h.ingredient is not None:
+                substances.add(names[h.ingredient].sms_id)
+            else:
+                substances.update(n.sms_id for n in names)
+        scope[id(hits)] = (products, substances)
     rules = []
     issues = {}
+    unsupported = {}
     counts = Counter()
     codes = Counter()
     missing = Counter()
@@ -83,19 +104,30 @@ def process(catalog: Catalog, fest: FestCatalog) -> Knowledge:
         for g, group in enumerate(rule.groups):
             members = []
             for m, member in enumerate(group.members):
-                hits = resolve(member, catalog, atc, sms)
+                hits = resolve(member, catalog, atc, direct)
                 if hits is None:
                     unresolved.append((g, m))
                     counts["unresolved_members"] += 1
+                    if member.atc:
+                        unsupported.setdefault(rule.id, []).append((g, m, member.atc.value))
+                        counts["unsupported_atc"] += 1
+                    else:
+                        counts["unresolved_direct"] += 1
                 else:
                     counts["valid_members"] += 1
+                    counts["members_with_hits" if hits else "members_without_hits"] += 1
                 members.append(hits or ())
             groups.append(tuple(members))
             counts["valid_groups"] += not any(pos[0] == g for pos in unresolved)
         if unresolved:
             issues[rule.id] = unresolved
-        left, right = ({h.sms for member in group for h in member} for group in groups)
-        if left and right and len(left | right) > 1:
+        left, right = (set().union(*(scope[id(h)][0] for h in group if h)) for group in groups)
+        if left & right:
+            counts["same_product_overlap"] += 1
+        substances = set().union(*(scope[id(h)][1] for group in groups for h in group if h))
+        if left and right and len(left | right) > 1 and len(substances) > 1:
+            counts["context_unknown"] += 1
+            counts["situational"] += rule.situation is not None
             status = "documented"
             if rule.relevance.value == "3" and rule.relevance.display == "Ingen tiltak nødvendig":
                 status = "no_measures"
@@ -104,6 +136,7 @@ def process(catalog: Catalog, fest: FestCatalog) -> Knowledge:
         else:
             counts["unresolved" if unresolved else "irrelevant"] += 1
     report = dict(read=len(fest.interactions), counts=dict(counts), codes=dict(codes),
-                  missing=dict(missing), issues=issues, not_evaluated=len(fest.not_evaluated),
+                  missing=dict(missing), issues=issues, unsupported=unsupported, not_evaluated=len(fest.not_evaluated),
                   selected=[s.rule.id for s in rules])
+    report["unique_selectors"] = len({id(h) for rule in rules for group in rule.groups for h in group if h})
     return Knowledge(rules, fest.not_evaluated, report)

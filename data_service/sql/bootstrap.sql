@@ -30,15 +30,15 @@ CREATE TABLE etl_run (
 CREATE TABLE variant (
     id text PRIMARY KEY,
     cim text NOT NULL,
-    app_ref text NOT NULL,
-    package text NOT NULL,
-    UNIQUE (cim,app_ref,package)
+    app_ref text,
+    UNIQUE NULLS NOT DISTINCT (cim,app_ref)
 );
 CREATE INDEX variant_cim ON variant(cim);
 CREATE TABLE product (
     version text REFERENCES catalog,
     id text REFERENCES variant,
-    atc text NOT NULL,
+    atc text,
+    atc_status text NOT NULL CHECK (atc_status IN ('confirmed','unknown','different')),
     source jsonb NOT NULL,
     positions integer[] NOT NULL,
     evidence jsonb NOT NULL,
@@ -51,7 +51,7 @@ CREATE TABLE substance (
 CREATE TABLE sms_name (
     version text REFERENCES catalog,
     position integer,
-    sms text REFERENCES substance,
+    sms text NOT NULL REFERENCES substance,
     source jsonb NOT NULL,
     PRIMARY KEY (version,position),
     UNIQUE (version,position,sms)
@@ -61,10 +61,11 @@ CREATE TABLE composition (
     version text,
     product text,
     position integer,
-    sms text,
-    name_position integer,
+    sms text NOT NULL,
+    name_position integer NOT NULL,
     PRIMARY KEY (version,product,position),
     UNIQUE (version,product,sms),
+    UNIQUE (version,product,position,sms),
     FOREIGN KEY (version,product) REFERENCES product,
     FOREIGN KEY (version,name_position,sms) REFERENCES sms_name
 );
@@ -72,18 +73,20 @@ CREATE INDEX composition_sms ON composition(sms);
 CREATE TABLE fest_substance (
     version text REFERENCES catalog,
     id text,
-    sms text,
-    name_position integer,
+    sms text NOT NULL,
+    name_position integer NOT NULL,
     source jsonb NOT NULL,
     PRIMARY KEY (version,id),
+    UNIQUE (version,id,sms),
     FOREIGN KEY (version,name_position,sms) REFERENCES sms_name
 );
 CREATE TABLE fest_strength (
     version text,
     id text,
-    substance text,
+    substance text NOT NULL,
     source jsonb NOT NULL,
     PRIMARY KEY (version,id),
+    UNIQUE (version,id,substance),
     FOREIGN KEY (version,substance) REFERENCES fest_substance
 );
 CREATE TABLE fest_product (
@@ -98,18 +101,21 @@ CREATE TABLE matching (
     fest_product text,
     position integer,
     substance text NOT NULL,
-    strength text NOT NULL,
+    strength text,
+    sms text NOT NULL,
+    dose_status text NOT NULL CHECK (dose_status IN ('equal','different','unknown')),
     PRIMARY KEY (version,product,fest_product,position),
-    FOREIGN KEY (version,product,position) REFERENCES composition,
+    FOREIGN KEY (version,product,position,sms) REFERENCES composition(version,product,position,sms),
     FOREIGN KEY (version,fest_product) REFERENCES fest_product,
-    FOREIGN KEY (version,substance) REFERENCES fest_substance,
-    FOREIGN KEY (version,strength) REFERENCES fest_strength
+    FOREIGN KEY (version,substance,sms) REFERENCES fest_substance(version,id,sms),
+    FOREIGN KEY (version,strength,substance) REFERENCES fest_strength(version,id,substance)
 );
 CREATE INDEX matching_fest ON matching(fest_product);
 CREATE TABLE interaction (
     version text REFERENCES catalog,
     id text,
     status text NOT NULL,
+    context text NOT NULL,
     source jsonb NOT NULL,
     PRIMARY KEY (version,id)
 );
@@ -137,18 +143,25 @@ CREATE TABLE interaction_member (
 );
 CREATE INDEX member_atc ON interaction_member(version,atc);
 CREATE INDEX member_substance ON interaction_member(version,substance_ref);
-CREATE TABLE member_hit (
+CREATE TABLE atc_hit (
     version text,
-    rule text,
-    group_position integer,
-    member_position integer,
+    selector text,
     product text,
-    ingredient integer,
-    PRIMARY KEY (version,rule,group_position,member_position,product,ingredient),
-    FOREIGN KEY (version,rule,group_position,member_position) REFERENCES interaction_member,
-    FOREIGN KEY (version,product,ingredient) REFERENCES composition
+    PRIMARY KEY (version,selector,product),
+    FOREIGN KEY (version,product) REFERENCES product
 );
-CREATE INDEX hit_product ON member_hit(version,product);
+CREATE INDEX hit_product ON atc_hit(version,product);
+CREATE VIEW member_hit AS
+SELECT m.version,m.rule,m.group_position,m.position AS member_position,h.product,
+       NULL::integer AS ingredient, 'atc' AS scope
+FROM interaction_member m JOIN atc_hit h ON h.version=m.version AND h.selector=m.atc
+WHERE m.resolved
+UNION ALL
+SELECT m.version,m.rule,m.group_position,m.position,c.product,c.position,'direct'
+FROM interaction_member m
+JOIN fest_substance s ON s.version=m.version AND s.id=m.substance_ref
+JOIN composition c ON c.version=s.version AND c.sms=s.sms
+WHERE m.resolved;
 CREATE TABLE bibliography (
     version text,
     rule text,

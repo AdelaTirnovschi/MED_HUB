@@ -90,6 +90,14 @@ class Matching(unittest.TestCase):
         x.anmdmr.records.append(replace(row, source_row=3))
         self.assertEqual(matched(x).report["rejected"], {"cim_conflict": [2, 3]})
 
+    def test_variant_collision(self):
+        x = fixture()
+        row = x.anmdmr.records[0]
+        x.anmdmr.records.append(replace(row, source_row=3, package="other"))
+        self.assertEqual(matched(x).report["rejected"], {"variant_conflict": [2, 3]})
+        x.anmdmr.records[1] = replace(row, source_row=3, package=None, authorization_package_ref=None)
+        self.assertEqual(len(matched(x).products), 2)
+
     def test_reversed_combination(self):
         x = fixture()
         f = x.fest.records

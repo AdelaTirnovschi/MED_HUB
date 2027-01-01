@@ -10,8 +10,8 @@ import psycopg
 
 from app.config import source_paths
 from app.interactions import process
-from app.persistence import Busy, begin, load, product_rows, variant_id
-from app.pipeline.etl import fingerprints, pipeline
+from app.persistence import Busy, begin, digest, interaction_rows, load, product_rows, variant_id
+from app.pipeline.etl import CONTRACT, fingerprints, pipeline
 from app.translation import translate
 from test_interactions import knowledge
 from test_matching import fixture
@@ -36,15 +36,36 @@ class Pipeline(unittest.TestCase):
         self.assertNotEqual(first, fingerprints(self.config))
         row = self.catalog.products[0].source
         self.assertEqual(variant_id(row), variant_id(replace(row, source_row=100, trade_name="other")))
-        self.assertNotEqual(variant_id(row), variant_id(replace(row, package="other")))
-        self.assertRaises(ValueError, variant_id, replace(row, package=None))
+        self.assertEqual(variant_id(row), variant_id(replace(row, package="other")))
+        self.assertEqual(variant_id(row), variant_id(replace(row, package=None)))
+        self.assertNotEqual(variant_id(row), variant_id(replace(row, authorization_package_ref=None)))
         rows, keys = product_rows("v", self.catalog)
         self.assertEqual(len(keys), 2)
         self.assertEqual(len(rows["composition"]), 3)
 
+    def test_optional_evidence(self):
+        first = self.catalog.products[0]
+        self.catalog.products[0] = replace(first, links=(), atc_status="unknown",
+                                           source=replace(first.source, package=None, authorization_package_ref=None))
+        rows, keys = product_rows("v", self.catalog)
+        self.assertEqual(len(rows["fest_substance"]), 2)
+        self.assertEqual(len(rows["matching"]), 2)
+        self.assertEqual(len(keys), 2)
+        self.assertNotEqual(digest([CONTRACT, self.sources]), digest(["medhub-v1", self.sources]))
+        self.catalog.products[0] = replace(first, fest_ids=(("b",),))
+        self.assertRaisesRegex(ValueError, "composition_conflict", product_rows, "v", self.catalog)
+
+    def test_selector_rows(self):
+        rows, keys = product_rows("v", self.catalog)
+        links = interaction_rows("v", self.rules, keys)
+        self.assertEqual(len(links["atc_hit"]), 2)
+        self.assertEqual(len(links["interaction_member"]), 6)
+        self.assertEqual(links["atc_hit"][0], ("v", "A01AA01", keys[0]))
+
     def test_import(self):
         db = MagicMock()
         cur = db.cursor.return_value.__enter__.return_value
+        cur.executemany.side_effect = lambda sql, rows: setattr(cur, "rowcount", len(rows))
         args = (db, uuid4(), "v", "c", self.sources, self.catalog, self.rules, self.translations)
         self.assertTrue(load(*args))
         calls = cur.executemany.call_args_list
@@ -53,8 +74,19 @@ class Pipeline(unittest.TestCase):
                 self.assertEqual(sql.count("%s"), len(row))
         db.execute.return_value.fetchone.return_value = None
         cur.reset_mock()
+        cur.fetchone.return_value = ("c",)
+        cur.fetchall.return_value = [("a", "hash")]
         self.assertFalse(load(*args))
         self.assertEqual(cur.executemany.call_count, 2)
+        old = cur.executemany.call_args_list[0].args[1][0]
+        self.translations.texts[old[0]] = replace(self.translations.texts[old[0]],
+                                                 translated="fixture", status="automatic")
+        self.assertFalse(load(*args))
+        revised = cur.executemany.call_args_list[-2].args[1][0]
+        self.assertEqual(old[0], revised[0])
+        self.assertNotEqual(old[1], revised[1])
+        cur.fetchall.return_value = [("a", "different")]
+        self.assertRaisesRegex(ValueError, "version_conflict", load, *args)
 
     def test_failure(self):
         db = MagicMock()
@@ -102,7 +134,8 @@ class Pipeline(unittest.TestCase):
                 args = (db, run, version, "c", self.sources, self.catalog, self.rules, self.translations)
                 with self.assertRaises(psycopg.errors.ForeignKeyViolation), db.transaction():
                     load(*args)
-                    db.execute("INSERT INTO product VALUES (%s,'bad','a','{}',ARRAY[1],'{}')", (version,))
+                    db.execute("""INSERT INTO product(version,id,atc,atc_status,source,positions,evidence)
+                                  VALUES (%s,'bad','a','unknown','{}',ARRAY[1],'{}')""", (version,))
                 self.assertIsNone(db.execute("SELECT version FROM catalog WHERE version=%s", (version,)).fetchone())
                 with db.transaction():
                     self.assertTrue(load(*args))

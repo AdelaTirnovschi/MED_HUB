@@ -17,7 +17,7 @@ from ..translation import Azure, translate
 from .orchestrator import run_extraction
 
 REPORTS = Path(__file__).resolve().parents[2] / "reports"
-CONTRACT = "medhub-v1"
+CONTRACT = "medhub-v2"
 logger = logging.getLogger("medhub")
 
 

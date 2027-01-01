@@ -146,13 +146,26 @@ psql "$env:MEDHUB_DATABASE_URL" -v ON_ERROR_STOP=1 -f sql/bootstrap.sql
 ..\.venv\Scripts\python.exe -m pip check
 ```
 
-Setați MEDHUB_DATABASE_URL în mediu pentru baza de dezvoltare. Executați bootstrap o singură dată pe o bază goală. Pentru testul PostgreSQL folosiți o bază separată inițializată identic și MEDHUB_TEST_DATABASE_URL. Testul creează date sintetice. EF Core va reproduce DDL în producție. Python nu aplică migrări.
+Setați MEDHUB_DATABASE_URL în mediu pentru baza de dezvoltare. Executați bootstrap o singură dată pe o bază nouă, goală, PostgreSQL 15 sau ulterior. Păstrați baza v1 separată, inclusiv istoricul. Contractul medhub-v2 are alt hash pentru aceleași fișiere. Pentru testul PostgreSQL folosiți o bază separată inițializată identic și MEDHUB_TEST_DATABASE_URL. Testul creează date sintetice. EF Core va reproduce DDL în producție. Python nu aplică migrări.
 
 `app/main.py` păstrează extracția implicită. `app/pipeline/etl.py` coordonează filtrele, verifică SHA-256 înainte și după procesare și scrie raportul JSON local sub reports. Versiunea derivă din amprente și contractul de transformare. Reviziile traducerilor se leagă de rulare. `app/persistence.py` folosește [Psycopg 3](https://www.psycopg.org/psycopg3/docs/basic/transactions.html) și [blocare consultativă PostgreSQL](https://www.postgresql.org/docs/current/explicit-locking.html) pe sesiune. La următorul import, după obținerea blocării, execuțiile abandonate devin failed. Tranzacția de încărcare începe după traducere.
 
-`sql/bootstrap.sql` leagă catalog de source_version, product și interaction. Varianta stabilă folosește CIM, referința APP și ambalajul exact. Modificarea acestei combinații creează o identitate nouă. Coliziunile în același import opresc încărcarea. Composition și matching leagă SMS, denumirea sursă, substanța, concentrația și produsul FEST. Grupurile, membrii, hiturile, bibliografia și afișarea păstrează ordinea. Original_text, rule_text, translation și run_translation păstrează versiunile textelor. JSONB servește metadatelor sursă și rapoartelor.
+`sql/bootstrap.sql` leagă catalog de source_version, product și interaction. Varianta stabilă folosește CIM și referința APP. Ambalajul rămâne în instantaneul produsului. Dacă APP lipsește, CIM trebuie să identifice neambiguu varianta. Coliziunile sunt raportate și excluse înainte de import. Composition leagă produsul de SMS și poziția numelui. Fest_substance leagă fiecare identitate FEST de SMS și dovada EMA. Matching păstrează legături suplimentare, cu strength opțional și chei compuse pentru coerența substanței. Atc_hit stochează o singură relație selector–produs. View-ul member_hit completează relațiile directe prin fest_substance și composition. Original_text, rule_text, translation și run_translation păstrează versiunile textelor. JSONB servește metadatelor sursă și rapoartelor.
 
-Importul creează sau reutilizează exclusiv versiuni candidate. Publicarea viitoare necesită verificarea integrității, aprobarea de specialitate a catalogului și a traducerilor exacte, apoi schimbarea atomică a versiunii active printr-un proces autorizat separat. Nicio promovare automată. 28 teste trecute, unul omis pentru PostgreSQL indisponibil. Tranzacțiile și concurența reale rămân de verificat.
+```mermaid
+flowchart LR
+    Product --> Composition --> SMS
+    FestSubstance --> SMS
+    Product --> Matching --> FestProduct
+    Matching --> FestSubstance
+    Matching -. optional .-> Strength
+    Rule --> Group --> Member
+    Member --> ATC --> Product
+    Member --> FestSubstance
+    Rule --> Original --> Translation
+```
+
+Importul creează sau reutilizează exclusiv versiuni candidate. Publicarea viitoare necesită verificarea integrității, aprobarea de specialitate a catalogului și a traducerilor exacte, apoi schimbarea atomică a versiunii active printr-un proces autorizat separat. Nicio promovare automată. Testul PostgreSQL a fost omis pentru că instanța de test lipsește. Tranzacțiile și concurența reale rămân de verificat.
 
 ## Faza 6 · API administrativ
 

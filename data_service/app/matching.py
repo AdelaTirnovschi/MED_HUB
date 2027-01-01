@@ -166,14 +166,17 @@ def documented(row: AnmdmrMedication) -> Formulation | None:
         ("eliquis", "apixabanum", "B01AF02", ("2,5", "5")),
         ("xarelto", "rivaroxabanum", "B01AF01", ("2,5", "10", "15", "20")),
         ("jardiance", "empagliflozinum", "A10BK03", ("10", "25")),
+        ("norvir", "ritonavirum", "J05AE03", ("100",)),
+        ("brilique", "ticagrelor", "B01AC24", ("60", "90")),
     ):
         for amount in amounts:
-            if (key(row.trade_name) in (f"{brand} {amount} mg", f"{brand} {amount}mg")
+            labels = (brand,) if brand == "brilique" else (f"{brand} {amount} mg", f"{brand} {amount}mg")
+            if (key(row.trade_name) in labels
                     and key(row.dci) == dci
                     and row.atc_code == atc and key(row.concentration or "") in
                     (amount + "mg", amount + " mg")):
                 return Formulation("COMPR. FILM.", "Tablett, filmdrasjert", "53", "53",
-                                   f"EMA EPAR {brand} RO/NO 2027-01-01 §§2,3,4.2")
+                                   f"EMA EPAR {brand} 2027-01-01 §§2,3,4.2")
     return None
 
 
